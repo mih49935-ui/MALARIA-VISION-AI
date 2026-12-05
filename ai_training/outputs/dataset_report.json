@@ -1,0 +1,35 @@
+{
+  "seed": 42,
+  "dataset": "malaria",
+  "total_images": 27558,
+  "label_names": [
+    "parasitized",
+    "uninfected"
+  ],
+  "ratios": {
+    "train": 0.7,
+    "validation": 0.15,
+    "test": 0.15
+  },
+  "actual_counts": {
+    "train": 19290,
+    "validation": 4133,
+    "test": 4135
+  },
+  "image_size": [
+    224,
+    224
+  ],
+  "batch_size": 32,
+  "preprocessing": "tf.keras.applications.mobilenet_v2.preprocess_input after resize",
+  "normalization": "No additional normalization; labels from TFDS are integer class indices",
+  "patient_level_split": false,
+  "patient_id_available_in_tfds": false,
+  "split_limitation": "The TFDS malaria split exposes no patient identifier; split is randomized at image level, so the report cannot guarantee patient-level separation.",
+  "overlap_check": {
+    "train_validation": 0,
+    "train_test": 0,
+    "validation_test": 0
+  },
+  "sample_grid": "C:\\Users\\ASUS\\MALARIA_AI\\ai_training\\outputs\\malaria_sample_grid.png"
+}

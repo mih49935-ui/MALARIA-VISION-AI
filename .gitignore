@@ -1,0 +1,72 @@
+# Environment and secret configuration
+.env
+.env.*
+!.env.example
+backend/.env
+**/.env
+
+# Python environments and caches
+.venv/
+**/.venv/
+venv/
+**/venv/
+__pycache__/
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+
+# Node dependencies and build output
+node_modules/
+**/node_modules/
+dist/
+**/dist/
+frontend/test-results/
+frontend/playwright-report/
+*.tsbuildinfo
+
+# Logs and temporary files
+*.log
+*.tmp
+*.temp
+**/*.bak
+~$*
+
+# Database backups and patient uploads
+backups/*.bak
+**/*.bak
+*.bak
+*.mdf
+*.ldf
+backend/uploads/
+**/uploads/
+
+# AI datasets and extracted caches
+ai_training/tfds_data/
+**/tfds_data/
+**/.cache/
+
+# Screenshots and local test artifacts
+frontend/step*-*.png
+frontend/screenshots/
+
+# Local editor files
+.vscode/
+.idea/
+
+# Internal migration/test helper scripts (workspace-only)
+backend/_*.py
+
+# Extra trial checkpoints; keep only the production checkpoint
+ai_training/outputs/*.keras
+
+# MobileNetV2 checkpoint rights and training artifacts
+ai_training/models/*.keras
+ai_training/outputs/*.keras
+ai_training/outputs/malaria_sample_grid.png
+
+# Local scratch file
+/test.txt
+
+# Internal admin script
+backend/grant_admin_local.py

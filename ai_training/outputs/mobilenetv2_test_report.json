@@ -1,0 +1,70 @@
+{
+  "checkpoint": "C:\\Users\\ASUS\\MALARIA_AI\\ai_training\\models\\malaria_mobilenetv2.keras",
+  "checkpoint_bytes": 9642060,
+  "training_performed": false,
+  "model_updated": false,
+  "test_set_used": true,
+  "dataset_split": "test",
+  "test_images": 4135,
+  "test_batches": 130,
+  "test_loss": 0.006137,
+  "test_binary_crossentropy_loss": 0.006137,
+  "test_accuracy": 0.927207,
+  "evaluation_method": "single-pass batch prediction",
+  "parasitized_precision": 0.953854,
+  "parasitized_recall": 0.895177,
+  "parasitized_f1": 0.923585,
+  "confusion_matrix": {
+    "labels": [
+      "Parasitized",
+      "Uninfected"
+    ],
+    "rows_are_actual": true,
+    "matrix": [
+      [
+        1819,
+        213
+      ],
+      [
+        88,
+        2015
+      ]
+    ]
+  },
+  "confusion_matrix_parasitized_positive": {
+    "true_positives": 1819,
+    "false_positives": 88,
+    "false_negatives": 213,
+    "true_negatives": 2015
+  },
+  "split": {
+    "seed": 42,
+    "dataset_total": 27558,
+    "train_images": 19290,
+    "validation_images": 4133,
+    "test_images": 4135,
+    "accounted_images": 27558,
+    "train_formula": "int(total_images * 0.70)",
+    "validation_formula": "int(total_images * 0.15)",
+    "test_formula": "remaining after take(train_count), then skip(validation_count)",
+    "test_not_used_for_training": true
+  },
+  "preprocessing": {
+    "resize": [
+      224,
+      224
+    ],
+    "color_mode": "RGB",
+    "mobilenetv2_preprocess_input_calls": 1,
+    "divide_by_255": false
+  },
+  "label_semantics": {
+    "parasitized_tfds_index": 0,
+    "uninfected_tfds_index": 1,
+    "binary_model_label_parasitized": 0,
+    "binary_model_label_uninfected": 1,
+    "threshold": 0.5,
+    "probability_below_threshold": "Parasitized",
+    "probability_at_or_above_threshold": "Uninfected"
+  }
+}

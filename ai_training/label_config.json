@@ -1,0 +1,24 @@
+{
+  "positive_class": "Uninfected",
+  "negative_class": "Parasitized",
+  "labels": [
+    "Parasitized",
+    "Uninfected"
+  ],
+  "tfds_name_to_model_index": {
+    "parasitized": 0,
+    "uninfected": 1
+  },
+  "model_output": "sigmoid probability of Uninfected",
+  "prediction_rule": "probability >= 0.5 -> Uninfected, otherwise -> Parasitized",
+  "binary_model_label": {
+    "parasitized": 0.0,
+    "uninfected": 1.0
+  },
+  "image_size": [224, 224],
+  "input_shape": [224, 224, 3],
+  "preprocessing": "Resize to 224x224, then exactly one call to tf.keras.applications.mobilenet_v2.preprocess_input",
+  "color_mode": "RGB",
+  "normalization": "Provided by MobileNetV2 preprocess_input; do not normalize again",
+  "description": "Binary two-class mapping for the NIH malaria TFDS dataset."
+}

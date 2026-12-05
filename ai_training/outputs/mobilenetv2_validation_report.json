@@ -1,0 +1,56 @@
+{
+  "checkpoint": "C:\\Users\\ASUS\\MALARIA_AI\\ai_training\\models\\malaria_mobilenetv2.keras",
+  "checkpoint_bytes": 9642060,
+  "training_performed": false,
+  "test_set_used": false,
+  "dataset_split": "validation",
+  "validation_images": 4133,
+  "validation_batches": 130,
+  "validation_loss": 0.006127,
+  "validation_accuracy": 0.930317,
+  "evaluation_method": "single-pass batch prediction",
+  "parasitized_precision": 0.954451,
+  "parasitized_recall": 0.902153,
+  "parasitized_f1": 0.927565,
+  "confusion_matrix": {
+    "labels": [
+      "Parasitized",
+      "Uninfected"
+    ],
+    "rows_are_actual": true,
+    "matrix": [
+      [
+        1844,
+        200
+      ],
+      [
+        88,
+        2001
+      ]
+    ]
+  },
+  "confusion_matrix_parasitized_positive": {
+    "true_positives": 1844,
+    "false_positives": 88,
+    "false_negatives": 200,
+    "true_negatives": 2001
+  },
+  "preprocessing": {
+    "resize": [
+      224,
+      224
+    ],
+    "color_mode": "RGB",
+    "mobilenetv2_preprocess_input_calls": 1,
+    "divide_by_255": false
+  },
+  "label_semantics": {
+    "parasitized_tfds_index": 0,
+    "uninfected_tfds_index": 1,
+    "binary_model_label_parasitized": 0,
+    "binary_model_label_uninfected": 1,
+    "threshold": 0.5,
+    "probability_below_threshold": "Parasitized",
+    "probability_at_or_above_threshold": "Uninfected"
+  }
+}

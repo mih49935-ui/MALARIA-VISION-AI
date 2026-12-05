@@ -1,0 +1,96 @@
+{
+  "evaluation_type": "deep_test_evaluation",
+  "checkpoint": "C:\\Users\\ASUS\\MALARIA_AI\\ai_training\\models\\malaria_mobilenetv2.keras",
+  "checkpoint_bytes": 9642060,
+  "model_updated": false,
+  "training_performed": false,
+  "dataset_name": "malaria",
+  "dataset_split": "test",
+  "test_samples": 4135,
+  "classification_threshold": 0.5,
+  "mapping": {
+    "parasitized": 0,
+    "uninfected": 1,
+    "sigmoid_output": "Uninfected probability"
+  },
+  "accuracy": 0.927207,
+  "precision": 0.953854,
+  "recall": 0.895177,
+  "sensitivity": 0.895177,
+  "specificity": 0.958155,
+  "f1_score": 0.923585,
+  "roc_auc": 0.977717,
+  "average_precision": 0.976222,
+  "test_loss": 0.196172,
+  "true_positive": 1819,
+  "true_negative": 2015,
+  "false_positive": 88,
+  "false_negative": 213,
+  "confusion_matrix": {
+    "labels": [
+      "Parasitized",
+      "Uninfected"
+    ],
+    "matrix": [
+      [
+        1819,
+        213
+      ],
+      [
+        88,
+        2015
+      ]
+    ]
+  },
+  "average_inference_time_ms": 12.884063,
+  "batch_inference_time_seconds": 53.275601,
+  "split": {
+    "seed": 42,
+    "dataset": "malaria",
+    "total_images": 27558,
+    "label_names": [
+      "parasitized",
+      "uninfected"
+    ],
+    "ratios": {
+      "train": 0.7,
+      "validation": 0.15,
+      "test": 0.15
+    },
+    "actual_counts": {
+      "train": 19290,
+      "validation": 4133,
+      "test": 4135
+    },
+    "image_size": [
+      224,
+      224
+    ],
+    "batch_size": 32,
+    "preprocessing": "tf.keras.applications.mobilenet_v2.preprocess_input after resize",
+    "normalization": "No additional normalization; labels from TFDS are integer class indices",
+    "patient_level_split": false,
+    "patient_id_available_in_tfds": false,
+    "split_limitation": "The TFDS malaria split exposes no patient identifier; split is randomized at image level, so the report cannot guarantee patient-level separation.",
+    "overlap_check": {
+      "train_validation": 0,
+      "train_test": 0,
+      "validation_test": 0
+    },
+    "sample_grid": "C:\\Users\\ASUS\\MALARIA_AI\\ai_training\\outputs\\malaria_sample_grid.png"
+  },
+  "label_config": "C:\\Users\\ASUS\\MALARIA_AI\\ai_training\\label_config.json",
+  "chart_paths": {
+    "confusion_matrix": "C:\\Users\\ASUS\\MALARIA_AI\\ai_training\\outputs\\model_evaluation_charts\\confusion_matrix.png",
+    "roc_curve": "C:\\Users\\ASUS\\MALARIA_AI\\ai_training\\outputs\\model_evaluation_charts\\roc_curve.png",
+    "precision_recall_curve": "C:\\Users\\ASUS\\MALARIA_AI\\ai_training\\outputs\\model_evaluation_charts\\precision_recall_curve.png",
+    "metrics_comparison": "C:\\Users\\ASUS\\MALARIA_AI\\ai_training\\outputs\\model_evaluation_charts\\metrics_comparison.png",
+    "training_history": "C:\\Users\\ASUS\\MALARIA_AI\\ai_training\\outputs\\model_evaluation_charts\\training_history.png",
+    "dataset_distribution": "C:\\Users\\ASUS\\MALARIA_AI\\ai_training\\outputs\\model_evaluation_charts\\dataset_distribution.png"
+  },
+  "limitations": {
+    "patient_level_split_verified": false,
+    "reason": "TFDS malaria split does not expose patient identifiers; split is image-level randomized.",
+    "clinical_validation": false
+  }
+}
