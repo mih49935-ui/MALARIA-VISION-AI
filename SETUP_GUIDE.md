@@ -1,6 +1,6 @@
 # SETUP_GUIDE — Hướng dẫn cài đặt MALARIA VISION AI trên Windows
 
-Tài liệu này dành cho bản cài mới trên Windows. Xem [README](README.md#cai-dat) để phân biệt cấu hình bản cài mới với DB chính đã được cấp bí mật Windows. Không chạy lại cài đặt trên DB chính. Bắt đầu mỗi nhóm lệnh từ thư mục gốc, trừ khi có ghi chú khác.
+Tài liệu này dành cho bản cài mới trên Windows. Xem [README](README.md) để phân biệt cấu hình bản cài mới với DB chính đã được cấp bí mật Windows. Không chạy lại cài đặt trên DB chính. Bắt đầu mỗi nhóm lệnh từ thư mục gốc, trừ khi có ghi chú khác.
 
 ## 1. Yêu cầu
 
@@ -93,7 +93,7 @@ Repository không chứa checkpoint mặc định trong bước public-readiness
 
 Quyền phân phối checkpoint tham chiếu hiện chưa xác minh. Không coi file local hoặc checksum là quyền cấp phát; nếu chưa có checkpoint được cấp phép, có thể kiểm tra đăng nhập/điều hướng nhưng tính năng MobileNetV2 và Grad-CAM vẫn **BLOCKED**. Không copy checkpoint vào Git, ZIP hoặc image cloud khi chưa có xác nhận bằng văn bản.
 
-Startup cần `ai_training/outputs/mobilenetv2_test_report.json`; trang đánh giá cần `mobilenetv2_deep_evaluation.json` và sáu tệp trong `model_evaluation_charts/`. Các tệp này không thuộc dependency cài bằng pip/npm. Chỉ nhận chúng trong bộ artifact được cấp phép và kèm manifest SHA-256. Xem [hướng dẫn kiểm tra hash](README.md#cai-dat) và [báo cáo giấy phép](DATASET_MODEL_LICENSE_REPORT.md). Quyền sử dụng trọng số nền, triển khai checkpoint và phân phối biểu đồ cần được xác minh riêng.
+Startup cần `ai_training/outputs/mobilenetv2_test_report.json`; trang đánh giá cần `mobilenetv2_deep_evaluation.json` và sáu tệp trong `model_evaluation_charts/`. Các tệp này không thuộc dependency cài bằng pip/npm. Chỉ nhận chúng trong bộ artifact được cấp phép và kèm manifest SHA-256. Đối chiếu phiên bản và SHA-256 trong [model card](MODEL_CARD.md); xem thêm [hồ sơ quyền tài nguyên](DATASET_MODEL_LICENSE_REPORT.md). Quyền sử dụng trọng số nền, triển khai checkpoint và phân phối biểu đồ cần được xác minh riêng.
 
 Không cần tải toàn bộ dataset để chạy backend. Dataset chỉ cần khi huấn luyện hoặc đánh giá lại và không được upload vào Git.
 
@@ -131,7 +131,7 @@ Vite mặc định dùng cổng 5173 trong cấu hình dự án.
 > **Không chạy trên DB chính.** Dùng [preview cô lập](#preview-2151c) để nghiệm thu. Trước khi chạy thủ công, xác minh catalog, server và login riêng.
 ## 8. Chạy backend
 
-Kiểm tra đúng DB thử theo [README](README.md#khoi-chay) trước khi chạy. Startup không đăng ký mô hình. Phân tích có thể ghi AIModels và AnalysisHistory. Từ thư mục gốc, mở một terminal riêng.
+Kiểm tra đúng DB thử theo [README](README.md) trước khi chạy. Startup không đăng ký mô hình. Phân tích có thể ghi AIModels và AnalysisHistory. Từ thư mục gốc, mở một terminal riêng.
 
 ```powershell
 Push-Location .\backend
@@ -243,31 +243,10 @@ Không chỉ tăng giới hạn cảnh báo chunk nếu lỗi thực tế từ d
 ## 14. Tuyên bố sử dụng
 
 MALARIA VISION AI là công cụ hỗ trợ nghiên cứu và giáo dục. Không thay thế xét nghiệm, chẩn đoán y khoa hoặc quyết định điều trị.
+## Phạm vi bàn giao và quyền sử dụng
 
-## Kiểm thử 21.5.1A trên máy phát triển
+Gói mã nguồn không gồm dataset, ảnh tế bào mẫu, biểu đồ đánh giá, pretrained weights, checkpoint, ảnh tải lên, database backup, `.env` hoặc dữ liệu DPAPI. Không xóa các artifact gốc khỏi workspace; chỉ quản lý chúng ngoài gói bàn giao. Không lấy artifact từ cache cá nhân hoặc nguồn ngoài để thay thế.
 
-Chạy từ thư mục gốc bằng `backend\.venv\Scripts\python.exe -u backend\test_removal_2151a.py` với Python 3.11.9, SQL Server localhost cho phép tạo DB và login tạm bằng Windows Authentication, ODBC 17, model sẵn có, Node và Playwright Chromium. Cần cổng 8193 và 5173 trống. Không khởi động riêng main.py với .env chính.
+Quyền sử dụng dataset, ảnh, pretrained weights, checkpoint, biểu đồ và inference cần được xác nhận riêng. Citation không cấp quyền phân phối. `THIRD_PARTY_NOTICES.md` và `SBOM.spdx.json` giữ nguyên trạng thái `NOASSERTION` ở những mục chưa đủ bằng chứng; repository không tự cấp giấy phép mới.
 
-Runner tạo catalog MalariaAI_Package_ kèm UUID, dùng schema.sql và runtime.sql trên catalog tạm, kiểm tra login không có quyền vào MalariaAI_DB trước khi chạy app. Ảnh được tạo trong thư mục tạm. Gemini dùng mock. Kiểm tra thông báo dọn tài nguyên khi kết thúc. Không dùng các runner CRUD hồ sơ cũ cho bước này.
-
-<a id="preview-2151c"></a>
-## Mở ba vai trò trên dữ liệu tổng hợp
-
-Dùng PowerShell với tài khoản Windows được phép tạo database và login tạm trên SQL Server mặc định tại localhost. Máy cần ODBC Driver 17, môi trường backend/.venv, checkpoint và báo cáo đã có, Node, frontend/node_modules, Chromium của Playwright cùng hai cổng trống 8193 và 5173. Không cần chỉnh .env. Không chạy song song với Vite hay Backend khác trên hai cổng này.
-
-```powershell
-Set-Location C:\Users\ASUS\MALARIA_AI
-.\backend\.venv\Scripts\python.exe -Bu .\backend\test_regression_2151c.py --preview
-```
-
-Đợi dữ liệu thử và ảnh tổng hợp được tạo. Chromium mở ba cửa sổ có phiên độc lập tại http://127.0.0.1:5173/user/dashboard, /doctor/dashboard và /admin/dashboard. Dùng các cửa sổ vừa mở vì trình duyệt khác không có phiên. Mỗi cửa sổ có thể chuyển trang bằng sidebar. Trang kết quả cần phân tích ảnh trước, còn trang lịch sử có sẵn mẫu. Để thử đăng ký hoặc đăng nhập, đăng xuất ở một cửa sổ rồi tự tạo tài khoản giả. Không nhập thông tin cá nhân hoặc ảnh bệnh nhân.
-
-Backend chỉ nghe trên 127.0.0.1:8193. Trong thời gian duyệt, Gemini được thay bằng hàm giả. Giữ terminal mở. Đóng cả ba cửa sổ khi kiểm tra xong, chờ kiểm thử bác sĩ và dòng Temporary test database and login removed trước khi đóng terminal. Không tắt cưỡng bức vì có thể để lại catalog/login tạm. Chạy cùng lệnh bỏ --preview để chạy hồi quy tự động và chụp ảnh vào artifacts/2151c. Script không tải dependency, không yêu cầu tài khoản thật và không dùng database chính.
-
-## G?i source-only v? quy?n t?i nguy?n
-
-B?n source handover kh?ng mang theo malaria dataset/archive/cache, ?nh m?u ho?c chart, ImageNet weights, fine-tuned/trial checkpoint, uploads, database backup, `.env` ho?c DPAPI. Gi? c?c t?i nguy?n g?c trong workspace ri?ng. M? AI v? Grad-CAM v?n c?n; prediction kh?ng kh? d?ng ??n khi c? artifact ???c c?p ph?p v? ch? s? h?u c?i n? v?o ???ng d?n c?u h?nh m?t c?ch ri?ng t?. Kh?ng commit ho?c chia s? artifact qua repo/LFS/ZIP tr??c written permission. Source bundle kh?ng c?p license m?i cho project.
-
-D?ng SQL Server/DB ri?ng tr?ng cho c?i ??t m?i; kh?ng ch?y `init_local.sql`, schema hay migration tr?n `MalariaAI_DB`. B?n c?i ??t cloud c?n SQL endpoint c? certificate chain v? hostname h?p l?, client v?i `Encrypt=yes;TrustServerCertificate=no`, HTTPS ? web ingress v? secret theo m?i tr??ng qua secret manager/managed identity. Kh?ng sao ch?p c?u h?nh DPAPI t? Windows sang cloud. Gemini key l? t?y ch?n v? ph?i ?? tr?ng cho t?i khi ch? s? h?u cho ph?p g?i request th?t.
-
-B?n h??ng d?n n?y ch? m? t? c?i ??t local m?i. Ch?a c? quy tr?nh production ???c nghi?m thu; kh?ng d?ng c?c b??c n?y l?m x?c nh?n tri?n khai online.
+Bản cài mới chỉ dùng database rỗng, tách biệt tên `MalariaAI_Package` theo hướng dẫn ở trên. Không chạy script cài đặt, schema, migration hoặc kiểm thử ghi dữ liệu trên `MalariaAI_DB`. Hướng dẫn này dành cho cài đặt cục bộ; không mô tả hay xác nhận một bản triển khai trực tuyến.

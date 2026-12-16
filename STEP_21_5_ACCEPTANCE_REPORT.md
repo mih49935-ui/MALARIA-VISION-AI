@@ -1,4 +1,4 @@
-﻿# Báo cáo bước 21.5 — Chuẩn bị phát hành mã nguồn lên GitHub
+# Báo cáo bước 21.5 — Chuẩn bị phát hành mã nguồn lên GitHub
 
 Ngày: 15/12/2026  
 Workspace giữ nguyên tại thư mục dự án hiện hành.  
@@ -22,7 +22,7 @@ Danh sách tệp ở mục “Đề xuất commit” là đề xuất để ngư
 | Tracking | `git ls-remote origin HEAD` trả `61f0288`, khớp HEAD và `origin/main`. Remote hiện tại đã được đối chiếu qua kết nối đọc. |
 | Lịch sử `main` | Một commit reachable từ `main`; không có merge/rebase/reset/rewrite được thực hiện. |
 | Staging | Trống trước và sau rà soát. |
-| Working tree | 61 tệp tracked bị sửa và nhiều tệp untracked; kiểm kê hiện tại có 307 tệp được Git liệt kê (tracked + untracked), tổt?t?t?ng 1,245,856 bytes. Con số này không phải manifest commit. `git diff --cached` không có nội dung. |
+| Working tree | 61 tệp tracked bị sửa và nhiều tệp untracked; kiểm kê hiện tại có 307 tệp được Git liệt kê (tracked + untracked), tổng cộng 1,245,856 bytes. Con số này không phải manifest commit. `git diff --cached` không có nội dung. |
 | Độ sạch diff | `git diff --check` phát hiện một dòng trống cuối file trong CSV training; không chỉnh sửa CSV. Có cảnh báo line-ending CRLF/LF ở một số tệp Windows. |
 
 Có bốn refs nội bộ `refs/codex/...` cùng các Git objects không reachable từ `main`. GitHub hiện chỉ trả một remote ref là `refs/heads/main`; không có remote tags/branches khác. Không dọn objects/refs theo yêu cầu không xóa và không viết lại lịch sử. Các objects local ngoài main sẽ không được push khi chỉ push `main`, nhưng vẫn còn trong local object database.
