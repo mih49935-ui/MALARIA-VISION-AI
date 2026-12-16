@@ -1,4 +1,5 @@
-const API = "http://127.0.0.1:8000";
+import { apiFetch } from "./apiFetch.js";
+import { API_BASE as API } from "../roleUtils.js";
 
 // ==========================================
 // 1. XÁC THỰC NGƯỜI DÙNG
@@ -16,7 +17,7 @@ const headers = () => {
 // 2. LẤY DANH SÁCH LỊCH SỬ
 // ==========================================
 
-export async function getHistory(params = {}) {
+export async function getHistory(params = {}, signal) {
   const query = new URLSearchParams();
 
   Object.entries(params).forEach(([key, value]) => {
@@ -29,9 +30,10 @@ export async function getHistory(params = {}) {
     }
   });
 
-  const response = await fetch(
+  const response = await apiFetch(
     `${API}/api/history?${query}`,
     {
+      signal,
       headers: headers(),
     }
   );
@@ -51,10 +53,11 @@ export async function getHistory(params = {}) {
 // 3. LẤY CHI TIẾT PHÂN TÍCH
 // ==========================================
 
-export async function getHistoryDetail(analysisId) {
-  const response = await fetch(
+export async function getHistoryDetail(analysisId, signal) {
+  const response = await apiFetch(
     `${API}/api/history/${analysisId}`,
     {
+      signal,
       headers: headers(),
     }
   );
@@ -74,10 +77,11 @@ export async function getHistoryDetail(analysisId) {
 // 4. LẤY HÌNH ẢNH PHÂN TÍCH
 // ==========================================
 
-export async function getHistoryImageBlob(analysisId) {
-  const response = await fetch(
+export async function getHistoryImageBlob(analysisId, signal) {
+  const response = await apiFetch(
     `${API}/api/history/${analysisId}/image`,
     {
+      signal,
       headers: headers(),
     }
   );
@@ -110,7 +114,7 @@ export async function downloadAnalysisPdf(analysisId) {
     throw new Error("Mã phân tích không hợp lệ");
   }
 
-  const response = await fetch(
+  const response = await apiFetch(
     `${API}/api/reports/analysis/${id}/pdf`,
     {
       method: "GET",
@@ -177,7 +181,7 @@ export async function downloadAnalysisPdf(analysisId) {
 // 5.1. LẤY PDF CHO XEM TRƯỚC VÀ IN
 // ==========================================
 
-export async function getAnalysisPdfBlob(analysisId) {
+export async function getAnalysisPdfBlob(analysisId, signal) {
   const token = localStorage.getItem("malaria_ai_token");
 
   if (!token) {
@@ -190,9 +194,10 @@ export async function getAnalysisPdfBlob(analysisId) {
     throw new Error("Mã phân tích không hợp lệ");
   }
 
-  const response = await fetch(
+  const response = await apiFetch(
     `${API}/api/reports/analysis/${id}/pdf`,
     {
+      signal,
       method: "GET",
       headers: {
         Authorization: `Bearer ${token}`,
@@ -245,7 +250,7 @@ export async function downloadHistoryExcel(params = {}) {
 
   const query = new URLSearchParams();
 
-  ["search", "gender", "prediction", "date_from", "date_to", "sort"].forEach(
+  ["search", "prediction", "date_from", "date_to", "sort"].forEach(
     (key) => {
       const value = params[key];
 
@@ -255,7 +260,7 @@ export async function downloadHistoryExcel(params = {}) {
     }
   );
 
-  const response = await fetch(
+  const response = await apiFetch(
     `${API}/api/reports/history/excel?${query}`,
     {
       method: "GET",
@@ -338,7 +343,7 @@ export async function downloadHistoryCsv(params = {}) {
 
   const query = new URLSearchParams();
 
-  ["search", "gender", "prediction", "date_from", "date_to", "sort"].forEach(
+  ["search", "prediction", "date_from", "date_to", "sort"].forEach(
     (key) => {
       const value = params[key];
 
@@ -348,7 +353,7 @@ export async function downloadHistoryCsv(params = {}) {
     }
   );
 
-  const response = await fetch(
+  const response = await apiFetch(
     `${API}/api/reports/history/csv?${query}`,
     {
       method: "GET",

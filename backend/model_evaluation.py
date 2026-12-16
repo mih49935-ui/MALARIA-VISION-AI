@@ -6,7 +6,7 @@ from fastapi.responses import FileResponse
 from security import get_current_user
 from model_evaluation_repository import (
     load_evaluation_report,
-    insert_evaluation,
+    find_evaluation_metadata,
     get_evaluation_history,
     get_evaluation,
 )
@@ -32,7 +32,7 @@ def public_report(report: dict):
     return {
         "model_name": "MobileNetV2",
         "model_version": "1.0",
-        "checkpoint": report.get("checkpoint"),
+        "checkpoint": str(report["checkpoint"]).replace("\\", "/").rsplit("/", 1)[-1] if report.get("checkpoint") else None,
         "dataset_name": report.get("dataset_name"),
         "test_samples": report.get("test_samples"),
         "train_samples": split.get("actual_counts", {}).get("train", 19290),
@@ -56,7 +56,7 @@ def public_report(report: dict):
         "average_inference_time_ms": report.get("average_inference_time_ms"),
         "classification_threshold": report.get("classification_threshold"),
         "mapping": report.get("mapping"),
-        "split": split,
+        "split": {key: value for key, value in split.items() if key != "sample_grid"},
         "limitations": report.get("limitations"),
         "chart_urls": {key: f"/api/model-evaluation/charts/{key}" for key in CHART_FILES},
     }
@@ -68,19 +68,16 @@ def latest_evaluation(current_user=Depends(get_current_user)):
     if not report:
         raise HTTPException(status_code=404, detail="Chưa có báo cáo đánh giá mô hình")
     public = public_report(report)
-    try:
-        public["evaluation_id"] = insert_evaluation(report)
-    except Exception:
-        public["evaluation_id"] = None
-    history = get_evaluation_history(limit=1)
-    if history:
-        public["evaluated_at"] = history[0].get("evaluated_at")
+    public.update(find_evaluation_metadata(report))
     return public
 
 
 @router.get("/history")
 def evaluation_history(limit: int = Query(20, ge=1, le=100), current_user=Depends(get_current_user)):
-    return {"total": len(get_evaluation_history(limit)), "items": get_evaluation_history(limit)}
+    items = get_evaluation_history(limit)
+    for item in items:
+        item.pop("chart_directory", None)
+    return {"total": len(items), "items": items}
 
 
 @router.get("/charts/{kind}")
@@ -101,6 +98,8 @@ def get_evaluation_api(evaluation_id: int, current_user=Depends(get_current_user
     item = get_evaluation(evaluation_id)
     if not item:
         raise HTTPException(status_code=404, detail="Không tìm thấy lần đánh giá")
+    item.pop("chart_directory", None)
+    item.pop("configuration_json", None)
     return item
 
 

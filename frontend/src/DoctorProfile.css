@@ -1,0 +1,597 @@
+/* =========================================
+   DOCTOR PROFILE - MALARIA VISION AI
+========================================= */
+
+.doctor-profile-page {
+  --dp-primary: #07858a;
+  --dp-primary-hover: #066c71;
+  --dp-surface: var(--card-bg, #ffffff);
+  --dp-text: var(--text-primary, #173b4a);
+  --dp-muted: var(--text-secondary, #64748b);
+  --dp-border: var(--border, #e2e8f0);
+
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  width: 100%;
+  min-width: 0;
+  padding-bottom: 30px;
+  color: var(--dp-text);
+}
+
+.doctor-profile-page * {
+  box-sizing: border-box;
+}
+
+/* =========================================
+   PAGE HEADER
+========================================= */
+
+.doctor-profile-page .page-header {
+  margin-bottom: 4px;
+}
+
+.doctor-profile-page .page-eyebrow {
+  display: block;
+  color: var(--dp-primary);
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 1.5px;
+  margin-bottom: 10px;
+}
+
+.doctor-profile-page .page-header h1 {
+  margin: 0 0 12px;
+  font-size: 30px;
+  font-weight: 750;
+  color: var(--dp-text);
+}
+
+.doctor-profile-page .page-header p {
+  margin: 0;
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--dp-muted);
+}
+
+/* =========================================
+   ACCOUNT CARD
+========================================= */
+
+.dp-account-card {
+  display: flex;
+  align-items: center;
+  gap: 20px;
+  padding: 28px;
+  background: var(--dp-surface);
+  border: 1px solid var(--dp-border);
+  border-radius: 18px;
+  box-shadow: 0 3px 12px rgba(15, 40, 55, 0.04);
+}
+
+.dp-avatar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 78px;
+  height: 78px;
+  flex-shrink: 0;
+  border-radius: 22px;
+  background: #e2f5f3;
+  color: #07858a;
+}
+
+.dp-account-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.dp-account-info h2 {
+  margin: 0 0 7px;
+  font-size: 22px;
+  font-weight: 750;
+  overflow-wrap: anywhere;
+}
+
+.dp-account-info p {
+  margin: 0 0 8px;
+  color: var(--dp-muted);
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+
+.dp-account-info span {
+  color: var(--dp-primary);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+/* =========================================
+   VERIFICATION STATUS
+========================================= */
+
+.dp-status {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 10px 15px;
+  border-radius: 9px;
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.dp-verified {
+  color: #047857;
+  background: #dcfce7;
+  border: 1px solid #bbf7d0;
+}
+
+.dp-pending {
+  color: #a16207;
+  background: #fffbeb;
+  border: 1px solid #fde68a;
+}
+
+/* =========================================
+   NOTICE
+========================================= */
+
+.dp-notice {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 20px 22px;
+  border: 1px solid #b8e5e2;
+  background: #eefaf9;
+  color: #116b70;
+  border-radius: 13px;
+  font-size: 14px;
+  line-height: 1.7;
+}
+
+.dp-notice > svg {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.dp-notice strong {
+  display: block;
+  font-size: 15px;
+  margin-bottom: 5px;
+}
+
+.dp-notice p {
+  margin: 0;
+  line-height: 1.7;
+}
+
+/* =========================================
+   FORM CARD
+========================================= */
+
+.dp-form-card {
+  background: var(--dp-surface);
+  border: 1px solid var(--dp-border);
+  border-radius: 18px;
+  padding: 30px;
+  box-shadow: 0 3px 12px rgba(15, 40, 55, 0.04);
+}
+
+.dp-section-heading {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding-bottom: 22px;
+  margin-bottom: 26px;
+  border-bottom: 1px solid var(--dp-border);
+}
+
+.dp-section-heading > svg {
+  color: var(--dp-primary);
+  flex-shrink: 0;
+}
+
+.dp-section-heading h2 {
+  margin: 0 0 7px;
+  font-size: 21px;
+  font-weight: 750;
+}
+
+.dp-section-heading p {
+  margin: 0;
+  color: var(--dp-muted);
+  font-size: 14px;
+  line-height: 1.6;
+}
+
+.dp-form-card > .dp-notice {
+  margin-bottom: 24px;
+}
+
+.dp-fieldset {
+  margin: 0;
+  padding: 0;
+  border: none;
+  min-width: 0;
+}
+
+.dp-form-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 25px;
+}
+
+.dp-field {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+}
+
+.dp-full-width {
+  grid-column: 1 / -1;
+}
+
+.dp-field label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  font-weight: 650;
+  color: var(--dp-text);
+}
+
+.dp-field label svg {
+  color: var(--dp-primary);
+}
+
+/* =========================================
+   INPUT & TEXTAREA
+========================================= */
+
+.dp-field input,
+.dp-field textarea {
+  width: 100%;
+  border: 1px solid var(--dp-border);
+  background: var(--dp-surface);
+  border-radius: 10px;
+  padding: 13px 15px;
+  font-family: inherit;
+  font-size: 14px;
+  color: var(--dp-text);
+  outline: none;
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+
+.dp-field input {
+  min-height: 47px;
+}
+
+.dp-field textarea {
+  min-height: 150px;
+  line-height: 1.7;
+  resize: vertical;
+}
+
+.dp-field input::placeholder,
+.dp-field textarea::placeholder {
+  color: #94a3b8;
+}
+
+.dp-field input:hover,
+.dp-field textarea:hover {
+  border-color: #7fbdbd;
+}
+
+.dp-field input:focus,
+.dp-field textarea:focus {
+  border-color: var(--dp-primary);
+  box-shadow: 0 0 0 3px rgba(7, 133, 138, 0.12);
+}
+
+.dp-fieldset:disabled input,
+.dp-fieldset:disabled textarea {
+  opacity: 0.7;
+  cursor: not-allowed;
+}
+
+/* =========================================
+   FORM BUTTONS
+========================================= */
+
+.dp-form-footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 12px;
+  border-top: 1px solid var(--dp-border);
+  padding-top: 25px;
+  margin-top: 30px;
+}
+
+.dp-primary-btn,
+.dp-secondary-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  min-height: 45px;
+  padding: 12px 22px;
+  border-radius: 10px;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: background 0.2s, border-color 0.2s;
+}
+
+.dp-primary-btn {
+  background: var(--dp-primary);
+  border: 1px solid var(--dp-primary);
+  color: #ffffff;
+}
+
+.dp-primary-btn:hover:not(:disabled) {
+  background: var(--dp-primary-hover);
+  border-color: var(--dp-primary-hover);
+}
+
+.dp-secondary-btn {
+  background: var(--dp-surface);
+  border: 1px solid var(--dp-border);
+  color: var(--dp-text);
+}
+
+.dp-secondary-btn:hover:not(:disabled) {
+  border-color: var(--dp-primary);
+  color: var(--dp-primary);
+}
+
+.dp-primary-btn:disabled,
+.dp-secondary-btn:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+
+.dp-primary-btn:focus-visible,
+.dp-secondary-btn:focus-visible {
+  outline: 3px solid rgba(7, 133, 138, 0.35);
+  outline-offset: 3px;
+}
+
+/* =========================================
+   SUCCESS & ERROR
+========================================= */
+
+.dp-success,
+.dp-error {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 17px 20px;
+  border-radius: 11px;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.6;
+}
+
+.dp-success svg,
+.dp-error svg {
+  flex-shrink: 0;
+}
+
+.dp-success {
+  background: #ecfdf5;
+  border: 1px solid #a7f3d0;
+  color: #047857;
+}
+
+.dp-error {
+  background: #fef2f2;
+  border: 1px solid #fecaca;
+  color: #b91c1c;
+}
+
+/* =========================================
+   DISCLAIMER
+========================================= */
+
+.dp-disclaimer {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 17px 20px;
+  background: var(--dp-surface);
+  border: 1px solid var(--dp-border);
+  border-radius: 12px;
+  color: var(--dp-muted);
+}
+
+.dp-disclaimer svg {
+  flex-shrink: 0;
+  color: var(--dp-primary);
+}
+
+.dp-disclaimer p {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.7;
+}
+
+/* =========================================
+   LOADING
+========================================= */
+
+.doctor-profile-loading {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  min-height: 350px;
+  gap: 18px;
+  color: #07858a;
+}
+
+.doctor-profile-loading h3 {
+  font-size: 15px;
+  font-weight: 600;
+}
+
+.doctor-profile-page .spin-icon,
+.doctor-profile-loading .spin-icon {
+  animation: dp-spin 0.9s linear infinite;
+}
+
+@keyframes dp-spin {
+  from {
+    transform: rotate(0deg);
+  }
+
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+/* =========================================
+   DARK MODE
+========================================= */
+
+[data-theme="dark"] .doctor-profile-page,
+.dark .doctor-profile-page,
+.dark-mode .doctor-profile-page {
+  --dp-primary: #2dd4bf;
+  --dp-primary-hover: #0f766e;
+  --dp-surface: #142c3b;
+  --dp-text: #e2e8f0;
+  --dp-muted: #94a3b8;
+  --dp-border: #2b4656;
+}
+
+:is([data-theme="dark"], .dark, .dark-mode) .dp-avatar {
+  background: #164e50;
+  color: #5eead4;
+}
+
+:is([data-theme="dark"], .dark, .dark-mode) .dp-notice {
+  background: #123d40;
+  border-color: #245b60;
+  color: #99f6e4;
+}
+
+:is([data-theme="dark"], .dark, .dark-mode) .dp-pending {
+  background: #453716;
+  border-color: #70551e;
+  color: #fcd34d;
+}
+
+:is([data-theme="dark"], .dark, .dark-mode) .dp-verified {
+  background: #123d30;
+  border-color: #166534;
+  color: #86efac;
+}
+
+:is([data-theme="dark"], .dark, .dark-mode) .dp-error {
+  background: #451f26;
+  border-color: #7f1d1d;
+  color: #fca5a5;
+}
+
+:is([data-theme="dark"], .dark, .dark-mode) .dp-success {
+  background: #123d30;
+  border-color: #166534;
+  color: #86efac;
+}
+
+:is([data-theme="dark"], .dark, .dark-mode) .dp-primary-btn {
+  background: #0f766e;
+  border-color: #0f766e;
+  color: #ffffff;
+}
+
+/* =========================================
+   RESPONSIVE TABLET
+========================================= */
+
+@media (max-width: 1024px) {
+  .dp-form-card {
+    padding: 24px;
+  }
+
+  .dp-account-card {
+    flex-wrap: wrap;
+  }
+
+  .dp-form-grid {
+    gap: 20px;
+  }
+}
+
+/* =========================================
+   RESPONSIVE MOBILE
+========================================= */
+
+@media (max-width: 640px) {
+  .doctor-profile-page {
+    gap: 17px;
+  }
+
+  .doctor-profile-page .page-header h1 {
+    font-size: 24px;
+  }
+
+  .dp-account-card {
+    padding: 20px;
+    gap: 14px;
+  }
+
+  .dp-avatar {
+    width: 58px;
+    height: 58px;
+    border-radius: 15px;
+  }
+
+  .dp-account-info h2 {
+    font-size: 18px;
+  }
+
+  .dp-status {
+    width: 100%;
+  }
+
+  .dp-form-card {
+    padding: 18px;
+  }
+
+  .dp-form-grid {
+    grid-template-columns: 1fr;
+    gap: 20px;
+  }
+
+  .dp-section-heading h2 {
+    font-size: 18px;
+  }
+
+  .dp-form-footer {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .dp-primary-btn,
+  .dp-secondary-btn {
+    width: 100%;
+  }
+
+  .dp-notice {
+    padding: 15px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .doctor-profile-page *,
+  .doctor-profile-loading * {
+    animation: none !important;
+    transition: none !important;
+  }
+}

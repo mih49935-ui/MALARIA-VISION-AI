@@ -3,7 +3,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from db import get_connection
-from security import get_current_user
+from security import require_user_or_admin
 
 
 router = APIRouter(prefix="/api/statistics", tags=["Statistics"])
@@ -61,179 +61,81 @@ def get_advanced_statistics(
     range_filter: str = Query("all", alias="range"),
     date_from: str = Query(""),
     date_to: str = Query(""),
-    current_user=Depends(get_current_user),
+    current_user=Depends(require_user_or_admin),
 ):
     start, end = resolve_filter(date_from, date_to, range_filter)
-    user_id = current_user["UserID"]
-
     conditions = ["h.UserID = ?", "h.Status = 'success'"]
-    params = [user_id]
-
+    params = [current_user["UserID"]]
     if start is not None:
         conditions.append("h.AnalyzedAt >= ?")
         params.append(start)
     if end is not None:
         conditions.append("h.AnalyzedAt <= ?")
         params.append(end)
-
     where_sql = " AND ".join(conditions)
 
     try:
         with get_connection() as connection:
             cursor = connection.cursor()
-
-            cursor.execute(
-                "SELECT "
-                "COUNT(*), "
+            summary = cursor.execute(
+                "SELECT COUNT(*), "
                 "SUM(CASE WHEN h.Prediction='Parasitized' THEN 1 ELSE 0 END), "
                 "SUM(CASE WHEN h.Prediction='Uninfected' THEN 1 ELSE 0 END), "
-                "AVG(CAST(h.Confidence AS float)), "
-                "COUNT(DISTINCT CASE "
-                "WHEN h.PatientID IS NOT NULL THEN 'I:' + CAST(h.PatientID AS varchar(20)) "
-                "WHEN NULLIF(LTRIM(RTRIM(h.PatientCode)), '') IS NOT NULL THEN 'C:' + h.PatientCode "
-                "END) "
+                "AVG(CAST(h.Confidence AS float)) "
                 f"FROM dbo.AnalysisHistory h WHERE {where_sql}",
                 tuple(params),
-            )
-            summary_row = cursor.fetchone()
+            ).fetchone()
+            total, parasitized, uninfected = (int(summary[index] or 0) for index in range(3))
+            average_confidence = summary[3]
 
-            total = int(summary_row[0] or 0)
-            parasitized = int(summary_row[1] or 0)
-            uninfected = int(summary_row[2] or 0)
-            average_confidence = summary_row[3]
-            patient_count = int(summary_row[4] or 0)
-
-            cursor.execute(
-                "SELECT "
-                "CASE "
-                "WHEN NULLIF(LTRIM(RTRIM(h.PatientGender)), '') IS NULL THEN N'Không rõ' "
-                "ELSE LTRIM(RTRIM(h.PatientGender)) END AS Gender, "
-                "COUNT(*) AS AnalysisCount, "
-                "SUM(CASE WHEN h.Prediction='Parasitized' THEN 1 ELSE 0 END) AS ParasitizedCount, "
-                "SUM(CASE WHEN h.Prediction='Uninfected' THEN 1 ELSE 0 END) AS UninfectedCount "
-                f"FROM dbo.AnalysisHistory h WHERE {where_sql} "
-                "GROUP BY CASE WHEN NULLIF(LTRIM(RTRIM(h.PatientGender)), '') IS NULL THEN N'Không rõ' ELSE LTRIM(RTRIM(h.PatientGender)) END "
-                "ORDER BY AnalysisCount DESC",
-                tuple(params),
-            )
-            gender_rows = cursor.fetchall()
-
-            cursor.execute(
-                "SELECT "
-                "CASE "
-                "WHEN h.PatientAge IS NULL OR h.PatientAge < 0 THEN N'Không rõ' "
-                "WHEN h.PatientAge <= 17 THEN N'0-17' "
-                "WHEN h.PatientAge <= 29 THEN N'18-29' "
-                "WHEN h.PatientAge <= 44 THEN N'30-44' "
-                "WHEN h.PatientAge <= 59 THEN N'45-59' "
-                "ELSE N'60+' END AS AgeGroup, "
-                "COUNT(*) AS AnalysisCount, "
-                "SUM(CASE WHEN h.Prediction='Parasitized' THEN 1 ELSE 0 END) AS ParasitizedCount, "
-                "SUM(CASE WHEN h.Prediction='Uninfected' THEN 1 ELSE 0 END) AS UninfectedCount "
-                f"FROM dbo.AnalysisHistory h WHERE {where_sql} "
-                "GROUP BY CASE "
-                "WHEN h.PatientAge IS NULL OR h.PatientAge < 0 THEN N'Không rõ' "
-                "WHEN h.PatientAge <= 17 THEN N'0-17' "
-                "WHEN h.PatientAge <= 29 THEN N'18-29' "
-                "WHEN h.PatientAge <= 44 THEN N'30-44' "
-                "WHEN h.PatientAge <= 59 THEN N'45-59' "
-                "ELSE N'60+' END "
-                "ORDER BY AnalysisCount DESC",
-                tuple(params),
-            )
-            age_rows = cursor.fetchall()
-
-            cursor.execute(
-                "SELECT CONVERT(varchar(10), h.AnalyzedAt, 23) AS Period, COUNT(*) AS AnalysisCount, "
-                "AVG(CAST(h.Confidence AS float)) AS AverageConfidence "
-                f"FROM dbo.AnalysisHistory h WHERE {where_sql} AND h.AnalyzedAt IS NOT NULL "
-                "GROUP BY CONVERT(varchar(10), h.AnalyzedAt, 23) "
-                "ORDER BY Period ASC",
-                tuple(params),
-            )
-            daily_rows = cursor.fetchall()
-
-            cursor.execute(
-                "SELECT CONVERT(varchar(7), h.AnalyzedAt, 23) AS Period, COUNT(*) AS AnalysisCount, "
-                "AVG(CAST(h.Confidence AS float)) AS AverageConfidence "
-                f"FROM dbo.AnalysisHistory h WHERE {where_sql} AND h.AnalyzedAt IS NOT NULL "
-                "GROUP BY CONVERT(varchar(7), h.AnalyzedAt, 23) "
-                "ORDER BY Period ASC",
-                tuple(params),
-            )
-            monthly_rows = cursor.fetchall()
-
-            cursor.execute(
-                "SELECT CONVERT(varchar(4), h.AnalyzedAt, 23) AS Period, COUNT(*) AS AnalysisCount, "
-                "AVG(CAST(h.Confidence AS float)) AS AverageConfidence "
-                f"FROM dbo.AnalysisHistory h WHERE {where_sql} AND h.AnalyzedAt IS NOT NULL "
-                "GROUP BY CONVERT(varchar(4), h.AnalyzedAt, 23) "
-                "ORDER BY Period ASC",
-                tuple(params),
-            )
-            yearly_rows = cursor.fetchall()
-
-            cursor.execute(
-                "SELECT "
-                "CONVERT(varchar(10), h.AnalyzedAt, 23) AS Period, "
-                "SUM(CASE WHEN h.Prediction='Parasitized' THEN 1 ELSE 0 END) AS ParasitizedCount, "
-                "SUM(CASE WHEN h.Prediction='Uninfected' THEN 1 ELSE 0 END) AS UninfectedCount "
-                f"FROM dbo.AnalysisHistory h WHERE {where_sql} AND h.AnalyzedAt IS NOT NULL "
-                "GROUP BY CONVERT(varchar(10), h.AnalyzedAt, 23) "
-                "ORDER BY Period ASC",
-                tuple(params),
-            )
-            prediction_daily_rows = cursor.fetchall()
-
-            cursor.execute(
-                "SELECT "
-                "CONVERT(varchar(7), h.AnalyzedAt, 23) AS Period, "
-                "SUM(CASE WHEN h.Prediction='Parasitized' THEN 1 ELSE 0 END) AS ParasitizedCount, "
-                "SUM(CASE WHEN h.Prediction='Uninfected' THEN 1 ELSE 0 END) AS UninfectedCount "
-                f"FROM dbo.AnalysisHistory h WHERE {where_sql} AND h.AnalyzedAt IS NOT NULL "
-                "GROUP BY CONVERT(varchar(7), h.AnalyzedAt, 23) "
-                "ORDER BY Period ASC",
-                tuple(params),
-            )
-            prediction_monthly_rows = cursor.fetchall()
-
-            cursor.execute(
-                "SELECT "
-                "CONVERT(varchar(4), h.AnalyzedAt, 23) AS Period, "
-                "SUM(CASE WHEN h.Prediction='Parasitized' THEN 1 ELSE 0 END) AS ParasitizedCount, "
-                "SUM(CASE WHEN h.Prediction='Uninfected' THEN 1 ELSE 0 END) AS UninfectedCount "
-                f"FROM dbo.AnalysisHistory h WHERE {where_sql} AND h.AnalyzedAt IS NOT NULL "
-                "GROUP BY CONVERT(varchar(4), h.AnalyzedAt, 23) "
-                "ORDER BY Period ASC",
-                tuple(params),
-            )
-            prediction_yearly_rows = cursor.fetchall()
+            formats = {"by_day": "%Y-%m-%d", "by_month": "%Y-%m", "by_year": "%Y"}
+            series = {}
+            for key, fmt in formats.items():
+                # SQL Server style 23 gives yyyy-mm-dd; explicit substrings aggregate month/year.
+                width = {"by_day": 10, "by_month": 7, "by_year": 4}[key]
+                period_expression = f"CONVERT(varchar({width}), h.AnalyzedAt, 23)"
+                rows = cursor.execute(
+                    f"SELECT {period_expression}, COUNT(*), AVG(CAST(h.Confidence AS float)) "
+                    f"FROM dbo.AnalysisHistory h WHERE {where_sql} AND h.AnalyzedAt IS NOT NULL "
+                    f"GROUP BY {period_expression} ORDER BY {period_expression}",
+                    tuple(params),
+                ).fetchall()
+                prediction_rows = cursor.execute(
+                    f"SELECT {period_expression}, "
+                    "SUM(CASE WHEN h.Prediction='Parasitized' THEN 1 ELSE 0 END), "
+                    "SUM(CASE WHEN h.Prediction='Uninfected' THEN 1 ELSE 0 END) "
+                    f"FROM dbo.AnalysisHistory h WHERE {where_sql} AND h.AnalyzedAt IS NOT NULL "
+                    f"GROUP BY {period_expression} ORDER BY {period_expression}",
+                    tuple(params),
+                ).fetchall()
+                series[key] = rows
+                series[f"prediction_{key}"] = prediction_rows
 
         parasitized_rate = round(parasitized * 100.0 / total, 2) if total else 0.0
         uninfected_rate = round(uninfected * 100.0 / total, 2) if total else 0.0
-
-        return {
+        result = {
             "range": range_filter,
             "date_from": date_from or None,
             "date_to": date_to or None,
             "total_analyses": total,
-            "total_patients": patient_count,
             "parasitized": parasitized,
             "uninfected": uninfected,
             "parasitized_rate": parasitized_rate,
             "uninfected_rate": uninfected_rate,
             "average_confidence": round(float(average_confidence), 6) if average_confidence is not None else None,
             "average_confidence_percent": round(float(average_confidence) * 100.0, 2) if average_confidence is not None else None,
-            "by_day": [{"period": str(row[0]), "count": int(row[1]), "average_confidence": round(float(row[2]) * 100.0, 2) if row[2] is not None else None} for row in daily_rows],
-            "by_month": [{"period": str(row[0]), "count": int(row[1]), "average_confidence": round(float(row[2]) * 100.0, 2) if row[2] is not None else None} for row in monthly_rows],
-            "by_year": [{"period": str(row[0]), "count": int(row[1]), "average_confidence": round(float(row[2]) * 100.0, 2) if row[2] is not None else None} for row in yearly_rows],
-            "by_gender": [{"group": str(row[0]), "count": int(row[1]), "parasitized": int(row[2] or 0), "uninfected": int(row[3] or 0)} for row in gender_rows],
-            "by_age_group": [{"group": str(row[0]), "count": int(row[1]), "parasitized": int(row[2] or 0), "uninfected": int(row[3] or 0)} for row in age_rows],
-            "disclaimer": "Tỷ lệ dự đoán Parasitized/Uninfected phản ánh kết quả mô hình trong dữ liệu của tài khoản, không phải tỷ lệ mắc bệnh thực tế.",
-            "prediction_by_day": [{"period": str(row[0]), "parasitized": int(row[1] or 0), "uninfected": int(row[2] or 0)} for row in prediction_daily_rows],
-            "prediction_by_month": [{"period": str(row[0]), "parasitized": int(row[1] or 0), "uninfected": int(row[2] or 0)} for row in prediction_monthly_rows],
-            "prediction_by_year": [{"period": str(row[0]), "parasitized": int(row[1] or 0), "uninfected": int(row[2] or 0)} for row in prediction_yearly_rows],
+            "disclaimer": "Tỷ lệ Parasitized/Uninfected phản ánh kết quả mô hình trong dữ liệu của tài khoản, không phải tỷ lệ mắc bệnh thực tế.",
         }
+        for key in formats:
+            result[key] = [
+                {"period": str(row[0]), "count": int(row[1]), "average_confidence": round(float(row[2]) * 100.0, 2) if row[2] is not None else None}
+                for row in series[key]
+            ]
+            result[f"prediction_{key}"] = [
+                {"period": str(row[0]), "parasitized": int(row[1] or 0), "uninfected": int(row[2] or 0)}
+                for row in series[f"prediction_{key}"]
+            ]
+        return result
     except HTTPException:
         raise
     except Exception:

@@ -1,0 +1,75 @@
+.doctor-review-detail {
+  --detail-surface: #fff;
+  --detail-text: #173b4a;
+  --detail-muted: #526c76;
+  --detail-border: #dbe7eb;
+  --detail-soft: #eaf4f4;
+  --detail-error: #a32929;
+  color: var(--detail-text);
+  min-width: 0;
+}
+
+[data-theme="dark"] .doctor-review-detail {
+  --detail-surface: #172631;
+  --detail-text: #e7f2f4;
+  --detail-muted: #b4c9d1;
+  --detail-border: #354d58;
+  --detail-soft: #203642;
+  --detail-error: #ffaaaa;
+}
+
+.doctor-review-detail > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 16px;
+}
+.doctor-review-detail h1 { margin: 0; flex: 1 1 auto; overflow-wrap: anywhere; }
+.doctor-review-detail button {
+  min-height: 40px;
+  font: inherit;
+  color: inherit;
+  background: var(--detail-surface);
+  border: 1px solid var(--detail-border);
+  border-radius: 8px;
+  cursor: pointer;
+  padding: 7px 10px;
+}
+.doctor-review-detail-panel {
+  border: 1px solid var(--detail-border);
+  border-radius: 12px;
+  background: var(--detail-surface);
+  padding: 16px;
+  margin-bottom: 12px;
+}
+.doctor-review-detail-panel h2 { margin: 0 0 12px; }
+.doctor-review-detail-panel dl, .doctor-review-media {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.doctor-review-detail-panel dt, .doctor-review-media figcaption { color: var(--detail-muted); }
+.doctor-review-detail-panel dd { margin: 3px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.doctor-review-media figure { margin: 0; }
+.doctor-review-media img {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-height: 340px;
+  object-fit: contain;
+  background: var(--detail-soft);
+  border-radius: 8px;
+}
+.doctor-review-media figcaption { margin-top: 5px; }
+.doctor-review-disclaimer { background: var(--detail-soft); border-radius: 8px; padding: 12px; }
+.doctor-detail-error { color: var(--detail-error); }
+
+@media (max-width: 768px) {
+  .doctor-review-detail-panel dl, .doctor-review-media { grid-template-columns: minmax(0, 1fr); }
+}
+
+@media (max-width: 650px) {
+  .dashboard-layout:has(.doctor-review-detail) > .shared-sidebar { width: 72px; min-width: 72px; }
+  .dashboard-layout:has(.doctor-review-detail) .main-content { padding-inline: 12px; }
+}

@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState } from "react";
+import { apiFetch } from "./services/apiFetch.js";
+import { useCallback, useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import {
   Bot,
@@ -13,7 +14,21 @@ import {
 } from "lucide-react";
 import "./AIChat.css";
 
-const API_BASE = "http://127.0.0.1:8000";
+import { API_BASE } from "./roleUtils.js";
+
+const authHeaders = () => ({ Authorization: `Bearer ${localStorage.getItem("malaria_ai_token")}` });
+
+const geminiStatusLabels = {
+  not_configured: "Chưa cấu hình khóa Gemini trên máy chủ",
+  configured: "Đã cấu hình, chưa xác nhận kết nối",
+  success: "Đã xác nhận kết nối Gemini",
+  rate_limited: "Gemini đã vượt giới hạn sử dụng",
+  timeout: "Gemini đã hết thời gian chờ",
+  invalid_key: "Khóa Gemini không hợp lệ hoặc không có quyền",
+  invalid_model: "Mô hình Gemini không khả dụng",
+  overloaded: "Gemini đang quá tải",
+  error: "Chưa thể kết nối Gemini",
+};
 
 const suggestions = [
   "Sốt rét lây truyền và phòng ngừa như thế nào?",
@@ -22,7 +37,7 @@ const suggestions = [
   "MobileNetV2 phân tích ảnh tế bào máu hoạt động thế nào?",
 ];
 
-export default function AIChat({ account, analysisResult }) {
+export default function AIChat({ analysisResult }) {
   const [sessions, setSessions] = useState([]);
   const [activeSessionId, setActiveSessionId] = useState(null);
   const [messages, setMessages] = useState([]);
@@ -32,52 +47,80 @@ export default function AIChat({ account, analysisResult }) {
   const [copiedId, setCopiedId] = useState(null);
   const [lastQuestion, setLastQuestion] = useState("");
   const [shareAnalysis, setShareAnalysis] = useState(false);
+  const [geminiStatus, setGeminiStatus] = useState(null);
   const endRef = useRef(null);
   const abortRef = useRef(null);
+  const statusRequest = useRef(null);
 
-  const token = () => localStorage.getItem("malaria_ai_token");
+  const sessionsRequest = useRef(null);
+  const messagesRequest = useRef(null);
+  const copyTimer = useRef(null);
 
-  const authHeaders = () => ({
-    Authorization: `Bearer ${token()}`,
-  });
-
-  const loadSessions = async () => {
+  const loadGeminiStatus = useCallback(async () => {
+    statusRequest.current?.abort();
+    const request = new AbortController();
+    statusRequest.current = request;
     try {
-      const response = await fetch(`${API_BASE}/api/chat/sessions`, {
-        headers: authHeaders(),
+      const response = await apiFetch(`${API_BASE}/api/chat/status`, {
+        headers: authHeaders(), signal: request.signal, cache: "no-store",
       });
+      const status = response.ok ? await response.json() : { connection_status: "error" };
+      if (!request.signal.aborted) setGeminiStatus(status);
+    } catch {
+      if (!request.signal.aborted) setGeminiStatus({ connection_status: "error" });
+    }
+  }, []);
+
+  const loadSessions = useCallback(async () => {
+    sessionsRequest.current?.abort();
+    const controller = new AbortController();
+    sessionsRequest.current = controller;
+    const { signal } = controller;
+    try {
+      const response = await apiFetch(`${API_BASE}/api/chat/sessions`, { headers: authHeaders(), signal });
       const data = await response.json();
-      if (!response.ok) throw new Error(data.detail || "Không thể tải lịch sử trò chuyện.");
+      if (signal.aborted) return;
+      if (!response.ok) throw new Error(data.detail || "Kh?ng th? t?i l?ch s? tr? chuy?n.");
       setSessions(data.sessions || []);
     } catch (err) {
-      setError(err.message);
+      if (!signal.aborted) setError(err.message);
     }
-  };
+  }, []);
 
   const loadMessages = async (sessionId) => {
-    if (!sessionId) {
-      setMessages([]);
-      return;
-    }
+    messagesRequest.current?.abort();
+    const controller = new AbortController();
+    messagesRequest.current = controller;
+    const { signal } = controller;
     try {
-      const response = await fetch(`${API_BASE}/api/chat/sessions/${sessionId}/messages`, {
-        headers: authHeaders(),
-      });
+      const response = await apiFetch(`${API_BASE}/api/chat/sessions/${sessionId}/messages`, { headers: authHeaders(), signal });
       const data = await response.json();
-      if (!response.ok) throw new Error(data.detail || "Không thể tải tin nhắn.");
+      if (signal.aborted) return;
+      if (!response.ok) throw new Error(data.detail || "Kh?ng th? t?i tin nh?n.");
       setMessages((data.messages || []).map((item) => ({
         id: item.message_id,
         role: item.role,
         content: item.content,
       })));
     } catch (err) {
-      setError(err.message);
+      if (!signal.aborted) setError(err.message);
     }
   };
 
   useEffect(() => {
-    loadSessions();
-  }, []);
+    const initial = setTimeout(loadSessions, 0);
+    const statusTimer = setTimeout(loadGeminiStatus, 0);
+    return () => {
+      clearTimeout(initial);
+      clearTimeout(statusTimer);
+      statusRequest.current?.abort();
+      clearTimeout(copyTimer.current);
+      sessionsRequest.current?.abort();
+      messagesRequest.current?.abort();
+      abortRef.current?.abort();
+      abortRef.current = null;
+    };
+  }, [loadSessions, loadGeminiStatus]);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -85,6 +128,7 @@ export default function AIChat({ account, analysisResult }) {
 
   const newChat = () => {
     abortRef.current?.abort();
+    messagesRequest.current?.abort();
     setActiveSessionId(null);
     setMessages([]);
     setQuestion("");
@@ -103,7 +147,9 @@ export default function AIChat({ account, analysisResult }) {
   const sendQuestion = async (text = question) => {
     const content = text.trim();
     if (!content || loading) return;
+    if (!window.confirm("Gửi câu hỏi này tới Gemini? Chỉ gửi câu hỏi giáo dục. Không nhập thông tin nhận dạng, dữ liệu xét nghiệm hoặc nội dung trao đổi riêng tư.")) return;
 
+    messagesRequest.current?.abort();
     setLastQuestion(content);
     setError("");
     setQuestion("");
@@ -114,7 +160,7 @@ export default function AIChat({ account, analysisResult }) {
     abortRef.current = controller;
 
     try {
-      const response = await fetch(`${API_BASE}/api/chat`, {
+      const response = await apiFetch(`${API_BASE}/api/chat`, {
         method: "POST",
         headers: {
           ...authHeaders(),
@@ -123,7 +169,14 @@ export default function AIChat({ account, analysisResult }) {
         body: JSON.stringify({
           question: content,
           session_id: activeSessionId,
-          share_analysis: shareAnalysis ? analysisResult : null,
+          consent_to_gemini: true,
+          share_analysis: shareAnalysis && analysisResult ? {
+            predicted_label: analysisResult.predicted_label,
+            model_name: analysisResult.model_name,
+            confidence: analysisResult.confidence,
+            parasitized_probability: analysisResult.parasitized_probability,
+            uninfected_probability: analysisResult.uninfected_probability,
+          } : null,
         }),
         signal: controller.signal,
       });
@@ -138,12 +191,15 @@ export default function AIChat({ account, analysisResult }) {
       }]);
       await loadSessions();
     } catch (err) {
-      if (err.name !== "AbortError") {
+      if (!controller.signal.aborted) {
         setError(err.message || "Có lỗi khi kết nối trợ lý AI.");
       }
     } finally {
-      setLoading(false);
-      abortRef.current = null;
+      if (abortRef.current === controller) {
+        setLoading(false);
+        abortRef.current = null;
+        if (!controller.signal.aborted) void loadGeminiStatus();
+      }
     }
   };
 
@@ -154,7 +210,7 @@ export default function AIChat({ account, analysisResult }) {
 
   const deleteSession = async (sessionId) => {
     try {
-      const response = await fetch(`${API_BASE}/api/chat/sessions/${sessionId}`, {
+      const response = await apiFetch(`${API_BASE}/api/chat/sessions/${sessionId}`, {
         method: "DELETE",
         headers: authHeaders(),
       });
@@ -171,7 +227,8 @@ export default function AIChat({ account, analysisResult }) {
     try {
       await navigator.clipboard.writeText(message.content);
       setCopiedId(message.id);
-      setTimeout(() => setCopiedId(null), 1600);
+      clearTimeout(copyTimer.current);
+      copyTimer.current = setTimeout(() => setCopiedId(null), 1600);
     } catch {
       setError("Trình duyệt không cho phép sao chép văn bản.");
     }
@@ -284,6 +341,10 @@ export default function AIChat({ account, analysisResult }) {
         )}
 
         <div className="chat-composer-wrap">
+          <p className="chat-service-status" role="status">
+            {geminiStatus?.model && <strong>{geminiStatus.model} · </strong>}
+            {geminiStatusLabels[geminiStatus?.connection_status] ?? "Đang kiểm tra trạng thái Gemini"}
+          </p>
           {analysisResult && (
             <label className="chat-share-analysis">
               <input

@@ -89,7 +89,7 @@ export default function GradCAM({ analysisId, compact = false }) {
 
           <div className="gradcam-meta">
             <div><span>Kết quả dự đoán</span><strong>{info.prediction}</strong></div>
-            <div><span>Điểm dự đoán</span><strong>{info.confidence == null ? "—" : `${(info.confidence * 100).toFixed(2)}%`}</strong></div>
+            <div><span>Độ tin cậy của mô hình</span><strong>{info.confidence == null ? "—" : `${(info.confidence * 100).toFixed(2)}%`}</strong></div>
             <div><span>Lớp mục tiêu</span><strong>{info.target_layer}</strong></div>
             <div><span>Mô hình AI</span><strong>{info.model_name} {info.model_version}</strong></div>
             <div><span>Thời gian xử lý</span><strong>{info.processing_time_ms?.toLocaleString("vi-VN") || "—"} ms</strong></div>

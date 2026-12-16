@@ -1,21 +1,27 @@
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
+import re
 
 from fastapi import APIRouter, Depends, HTTPException, Query
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from db import get_connection
-from security import require_admin
-from ai_inference import is_model_available, is_model_loaded
-from audit_service import write_audit_log
+from security import require_admin, revoke_user_sessions
+from admin_monitoring import dashboard_counts, monitor_services
+from audit_service import insert_audit_log
+from notification_service import ACCOUNT_CHANGED, ADMIN_ACCOUNT_CHANGED, broadcast_notice, notify_user
 
 router = APIRouter(prefix="/api/admin", tags=["Administration"])
 
 
 class AccountStatusUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     is_active: bool
 
 
 class AccountRoleUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
     role: str = Field(min_length=1, max_length=20)
 
 
@@ -25,6 +31,8 @@ def _normalize_role(role):
         return "Admin"
     if role_text == "user":
         return "User"
+    if role_text == "doctor":
+        return "Doctor"
     return None
 
 
@@ -34,89 +42,19 @@ def _account_row(cursor, row):
     return {cursor.description[index][0]: value for index, value in enumerate(row)}
 
 
-def _gemini_status():
-    try:
-        from ai_chat import test_chat_connection
-        result = test_chat_connection(force=True, current_user=None)
-        status = str(result.get("connection_status") or "unknown")
-        return {
-            "status": status,
-            "configured": bool(result.get("configured")),
-            "checked": bool(result.get("connection_tested")),
-        }
-    except HTTPException as exc:
-        return {"status": "error", "configured": False, "checked": False}
-    except Exception:
-        return {"status": "error", "configured": False, "checked": False}
+@router.get("/status")
+def admin_status(current_user=Depends(require_admin)):
+    return {"status": "ok", "is_admin": True, "user_id": current_user["UserID"], **monitor_services()}
 
 
 @router.get("/dashboard")
 def get_admin_dashboard(current_user=Depends(require_admin)):
     try:
         with get_connection() as connection:
-            cursor = connection.cursor()
-
-            cursor.execute("SELECT COUNT(*) FROM dbo.Users")
-            total_accounts = int(cursor.fetchone()[0])
-
-            cursor.execute("SELECT COUNT(*) FROM dbo.Users WHERE LOWER(LTRIM(RTRIM(Role)))='admin'")
-            total_admin = int(cursor.fetchone()[0])
-
-            cursor.execute("SELECT COUNT(*) FROM dbo.Users WHERE LOWER(LTRIM(RTRIM(Role)))='user'")
-            total_user = int(cursor.fetchone()[0])
-
-            cursor.execute("SELECT COUNT(*) FROM dbo.Users WHERE IsActive=1")
-            active_accounts = int(cursor.fetchone()[0])
-
-            cursor.execute("SELECT COUNT(*) FROM dbo.Users WHERE IsActive=0")
-            inactive_accounts = int(cursor.fetchone()[0])
-
-            cursor.execute("SELECT COUNT(*) FROM dbo.Patients")
-            total_patients = int(cursor.fetchone()[0])
-
-            cursor.execute("SELECT COUNT(*) FROM dbo.AnalysisHistory")
-            total_analyses = int(cursor.fetchone()[0])
+            counts = dashboard_counts(connection.cursor(), datetime.now(timezone.utc))
     except Exception:
         raise HTTPException(status_code=503, detail="Không thể lấy số liệu SQL Server")
-
-    backend_ready = True
-    sql_ready = True
-    checkpoint_available = bool(is_model_available())
-    model_loaded = bool(is_model_loaded())
-    if model_loaded:
-        mobilenet_status = "ready"
-    elif checkpoint_available:
-        mobilenet_status = "checkpoint_available"
-    else:
-        mobilenet_status = "not_ready"
-
-    gemini = _gemini_status()
-
-    return {
-        "accounts": {
-            "total": total_accounts,
-            "admin": total_admin,
-            "user": total_user,
-            "active": active_accounts,
-            "inactive": inactive_accounts,
-        },
-        "system": {
-            "total_patients": total_patients,
-            "total_analyses": total_analyses,
-        },
-        "services": {
-            "backend": {"status": "ready" if backend_ready else "disconnected", "checked": True},
-            "sql_server": {"status": "ready" if sql_ready else "disconnected", "checked": True},
-            "mobilenet_v2": {
-                "status": mobilenet_status,
-                "checkpoint_available": checkpoint_available,
-                "model_loaded": model_loaded,
-                "checked": True,
-            },
-            "gemini": gemini,
-        },
-        "generated_at": datetime.now(timezone.utc).isoformat(),
-    }
+    return {**counts, **monitor_services(sql_ready=True)}
 
 
 @router.get("/users")
@@ -131,7 +69,7 @@ def list_admin_users(
 ):
     role_filter = role.lower().strip()
     status_filter = status.lower().strip()
-    if role_filter not in {"all", "admin", "user"}:
+    if role_filter not in {"all", "admin", "doctor", "user"}:
         raise HTTPException(status_code=400, detail="Bộ lọc vai trò không hợp lệ")
     if status_filter not in {"all", "active", "inactive"}:
         raise HTTPException(status_code=400, detail="Bộ lọc trạng thái không hợp lệ")
@@ -231,6 +169,24 @@ def get_admin_user_detail(user_id: int, current_user=Depends(require_admin)):
     }
 
 
+def lock_account_change(cursor, current_id):
+    cursor.execute("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE")
+    # Recheck the actor in the same transaction as the account mutation.
+    actor = cursor.execute(
+        "SELECT Role, IsActive FROM dbo.Users WITH (UPDLOCK,HOLDLOCK) WHERE UserID=?", current_id,
+    ).fetchone()
+    if not actor or not actor[1]:
+        raise HTTPException(status_code=401, detail="Phiên đăng nhập không hợp lệ")
+    if _normalize_role(actor[0]) != "Admin":
+        raise HTTPException(status_code=403, detail="Chỉ tài khoản Admin được truy cập")
+
+
+def record_account_change(cursor, actor_id, user_id, action, description):
+    notify_user(cursor, user_id, ACCOUNT_CHANGED)
+    broadcast_notice(cursor, ADMIN_ACCOUNT_CHANGED, exclude_account=user_id)
+    insert_audit_log(cursor, actor_id, action, "UserManagement", description)
+
+
 @router.patch("/users/{user_id}/status")
 def patch_admin_user_status(user_id: int, data: AccountStatusUpdate, current_user=Depends(require_admin)):
     if user_id < 1:
@@ -243,7 +199,7 @@ def patch_admin_user_status(user_id: int, data: AccountStatusUpdate, current_use
     try:
         with get_connection() as connection:
             cursor = connection.cursor()
-            cursor.execute("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE")
+            lock_account_change(cursor, current_id)
             cursor.execute(
                 "SELECT Role, IsActive FROM dbo.Users WITH (UPDLOCK,HOLDLOCK) WHERE UserID=?",
                 (user_id,),
@@ -265,6 +221,9 @@ def patch_admin_user_status(user_id: int, data: AccountStatusUpdate, current_use
                     connection.rollback()
                     raise HTTPException(status_code=409, detail="Không thể khóa Admin cuối cùng đang hoạt động")
 
+            if target_active == data.is_active:
+                return {"message": "Trạng thái tài khoản đã cập nhật", "user_id": user_id, "is_active": data.is_active}
+
             cursor.execute(
                 "UPDATE dbo.Users SET IsActive=?, UpdatedAt=SYSUTCDATETIME() WHERE UserID=?",
                 (1 if data.is_active else 0, user_id),
@@ -272,15 +231,15 @@ def patch_admin_user_status(user_id: int, data: AccountStatusUpdate, current_use
             if cursor.rowcount != 1:
                 connection.rollback()
                 raise HTTPException(status_code=409, detail="Không thể cập nhật trạng thái tài khoản")
+            decision = "ACTIVE" if data.is_active else "LOCKED"
+            if not data.is_active:
+                revoke_user_sessions(cursor, user_id)
+            record_account_change(cursor, current_id, user_id, "UPDATE_USER_STATUS", f"account:{user_id}:{decision}")
             connection.commit()
     except HTTPException:
         raise
     except Exception:
         raise HTTPException(status_code=503, detail="Không thể cập nhật trạng thái tài khoản")
-
-    write_audit_log(
-        current_user["UserID"], "UPDATE_USER_STATUS", "UserManagement", f"Tài khoản #{user_id} đã chuyển trạng thái hoạt động", "Success"
-    )
 
     return {"message": "Đã cập nhật trạng thái tài khoản", "user_id": user_id, "is_active": data.is_active}
 
@@ -292,7 +251,7 @@ def patch_admin_user_role(user_id: int, data: AccountRoleUpdate, current_user=De
 
     role = _normalize_role(data.role)
     if role is None:
-        raise HTTPException(status_code=400, detail="Vai trò chỉ được là Admin hoặc User")
+        raise HTTPException(status_code=400, detail="Vai trò chỉ được là Admin, Doctor hoặc User")
 
     current_id = int(current_user["UserID"])
     if user_id == current_id:
@@ -301,7 +260,7 @@ def patch_admin_user_role(user_id: int, data: AccountRoleUpdate, current_user=De
     try:
         with get_connection() as connection:
             cursor = connection.cursor()
-            cursor.execute("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE")
+            lock_account_change(cursor, current_id)
             cursor.execute(
                 "SELECT Role, IsActive FROM dbo.Users WITH (UPDLOCK,HOLDLOCK) WHERE UserID=?",
                 (user_id,),
@@ -313,7 +272,7 @@ def patch_admin_user_role(user_id: int, data: AccountRoleUpdate, current_user=De
 
             target_role = _normalize_role(target[0])
             target_active = bool(target[1])
-            if target_role == "Admin" and target_active and role == "User":
+            if target_role == "Admin" and target_active and role in {"User", "Doctor"}:
                 cursor.execute(
                     "SELECT COUNT(*) FROM dbo.Users WITH (UPDLOCK,HOLDLOCK) "
                     "WHERE IsActive=1 AND LOWER(LTRIM(RTRIM(Role)))='admin'"
@@ -323,6 +282,9 @@ def patch_admin_user_role(user_id: int, data: AccountRoleUpdate, current_user=De
                     connection.rollback()
                     raise HTTPException(status_code=409, detail="Không thể hạ quyền Admin cuối cùng đang hoạt động")
 
+            if target_role == role:
+                return {"message": "Vai trò tài khoản đã cập nhật", "user_id": user_id, "role": role}
+
             cursor.execute(
                 "UPDATE dbo.Users SET Role=?, UpdatedAt=SYSUTCDATETIME() WHERE UserID=?",
                 (role, user_id),
@@ -330,15 +292,23 @@ def patch_admin_user_role(user_id: int, data: AccountRoleUpdate, current_user=De
             if cursor.rowcount != 1:
                 connection.rollback()
                 raise HTTPException(status_code=409, detail="Không thể cập nhật quyền tài khoản")
+            if "Doctor" in (target_role, role):
+                cursor.execute("""
+                    UPDATE dbo.DoctorProfiles SET VerificationStatus='REVOKED',
+                        VerifiedBy=NULL, VerifiedAt=NULL, UpdatedAt=SYSUTCDATETIME(),
+                        VerificationNote=N'Thay đổi vai trò. Vui lòng gửi lại hồ sơ để xét duyệt.'
+                    WHERE UserID=? AND VerificationStatus='VERIFIED'
+                """, user_id)
+                if cursor.rowcount:
+                    insert_audit_log(cursor, current_id, "DOCTOR_REVOKE", "DoctorManagement",
+                                          f"UserID={user_id} VERIFIED -> REVOKED do thay đổi vai trò.")
+            revoke_user_sessions(cursor, user_id)
+            record_account_change(cursor, current_id, user_id, "UPDATE_USER_ROLE", f"Tài khoản #{user_id} đã chuyển vai trò.")
             connection.commit()
     except HTTPException:
         raise
     except Exception:
         raise HTTPException(status_code=503, detail="Không thể cập nhật quyền tài khoản")
-
-    write_audit_log(
-        current_user["UserID"], "UPDATE_USER_ROLE", "UserManagement", f"Tài khoản #{user_id} đã chuyển quyền sang {role}", "Success"
-    )
 
     return {"message": "Đã cập nhật quyền tài khoản", "user_id": user_id, "role": role}
 
@@ -361,105 +331,128 @@ def audit_log_stats(current_user=Depends(require_admin)):
     return {"total":total,"success":success,"failure":failed,"today":today}
 
 
+AUDIT_COLUMNS = "a.LogID,a.UserID,u.Role,a.Action,a.Module,a.Description,a.Status,a.CreatedAt"
+AUDIT_SOURCE = " FROM dbo.AuditLogs a LEFT JOIN dbo.Users u ON u.UserID=a.UserID"
+
+
+def audit_description(action, description):
+    # Only forward structured metadata from account status events.
+    if action == "UPDATE_USER_STATUS":
+        match = re.fullmatch(r"account:([1-9][0-9]{0,9}):(ACTIVE|LOCKED)", description or "")
+        if match:
+            user_id, decision = match.groups()
+            return f"Tài khoản #{user_id} " + ("đã mở khóa." if decision == "ACTIVE" else "đã khóa.")
+    return None
+
+
+def audit_item(row):
+    return {
+        "log_id": row[0], "user_id": row[1], "performer_role": _normalize_role(row[2]),
+        "performer_name": f"Tài khoản #{row[1]}" if row[1] is not None else None,
+        "performer_email": None,
+        "action": row[3], "module": row[4], "description": audit_description(row[3], row[5]),
+        "status": row[6], "created_at": row[7].replace(tzinfo=timezone.utc).isoformat() if row[7] else None,
+    }
+
+
+def audit_date(value, end_of_day=False):
+    if not value:
+        return None, False
+    try:
+        if re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+            day = date.fromisoformat(value)
+            if end_of_day:
+                day += timedelta(days=1)
+            return datetime.combine(day, datetime.min.time()), end_of_day
+        instant = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if instant.tzinfo:
+            instant = instant.astimezone(timezone.utc).replace(tzinfo=None)
+        return instant, False
+    except (ValueError, OverflowError):
+        raise HTTPException(status_code=400, detail="Mốc thời gian nhật ký không hợp lệ")
+
+
 @router.get("/audit-logs")
 def list_audit_logs(
-    search: str=Query("",max_length=300),
-    module: str=Query("all"),
-    action: str=Query("all"),
-    status: str=Query("all"),
-    date_from: str=Query(""),
-    date_to: str=Query(""),
-    sort: str=Query("created_desc"),
-    page: int=Query(1,ge=1),
-    page_size: int=Query(10,ge=10,le=50),
+    search: str = Query("", max_length=300),
+    module: str = Query("all", max_length=100),
+    action: str = Query("all", max_length=100),
+    status: str = Query("all"),
+    date_from: str = Query("", max_length=40),
+    date_to: str = Query("", max_length=40),
+    sort: str = Query("created_desc"),
+    page: int = Query(1, ge=1, le=1000000),
+    page_size: int = Query(10, ge=10, le=50),
+    role: str = Query("all"),
     current_user=Depends(require_admin),
 ):
-    if sort not in {"created_desc","created_asc"}:
-        raise HTTPException(status_code=400,detail="Kiểu sắp xếp không hợp lệ")
-    if status.lower() not in {"all","success","failure"}:
-        raise HTTPException(status_code=400,detail="Trạng thái nhật ký không hợp lệ")
+    if sort not in {"created_desc", "created_asc"}:
+        raise HTTPException(status_code=400, detail="Kiểu sắp xếp không hợp lệ")
+    status = status.strip().lower()
+    role = role.strip().lower()
+    if status not in {"all", "success", "failure"} or role not in {"all", "admin", "doctor", "user", "system"}:
+        raise HTTPException(status_code=400, detail="Bộ lọc nhật ký không hợp lệ")
 
-    where=["1=1"]
-    params=[]
-    term=search.strip()
-    if term:
-        where.append("(CAST(a.LogID AS varchar(20)) LIKE ? OR a.Action LIKE ? OR a.Module LIKE ? OR ISNULL(a.Description,'') LIKE ?)")
-        pattern=f"%{term}%"
-        params.extend([pattern,pattern,pattern,pattern])
-    if module.strip().lower()!= "all":
-        where.append("LOWER(a.Module)=LOWER(?)")
-        params.append(module.strip())
-    if action.strip().lower()!= "all":
-        where.append("LOWER(a.Action)=LOWER(?)")
-        params.append(action.strip())
-    if status.lower()!= "all":
-        where.append("LOWER(a.Status)=LOWER(?)")
-        params.append(status.lower())
-    if date_from:
-        try:
-            from datetime import datetime
-            from_dt=datetime.fromisoformat(date_from.replace("Z","+00:00"))
-        except ValueError:
-            raise HTTPException(status_code=400,detail="Ngày bắt đầu không hợp lệ")
+    where = ["1=1"]
+    params = []
+    if term := search.strip():
+        pattern = "%" + term.replace("~", "~~").replace("%", "~%").replace("_", "~_").replace("[", "~[") + "%"
+        where.append("(" + " OR ".join(
+            f"{column} LIKE ? ESCAPE '~'" for column in
+            ("CAST(a.LogID AS varchar(20))", "CAST(a.UserID AS varchar(20))", "a.Action", "a.Module")
+        ) + ")")
+        params.extend([pattern] * 4)
+    for column, value in (("a.Module", module), ("a.Action", action), ("a.Status", status)):
+        if value.strip().lower() != "all":
+            where.append(f"LOWER({column})=?")
+            params.append(value.strip().lower())
+    if role == "system":
+        where.append("a.UserID IS NULL")
+    elif role != "all":
+        where.append("LOWER(LTRIM(RTRIM(u.Role)))=?")
+        params.append(role)
+
+    start, _ = audit_date(date_from)
+    end, exclusive = audit_date(date_to, end_of_day=True)
+    if start and end and (end < start or exclusive and end == start):
+        raise HTTPException(status_code=400, detail="Khoảng thời gian nhật ký không hợp lệ")
+    if start:
         where.append("a.CreatedAt>=?")
-        params.append(from_dt)
-    if date_to:
-        try:
-            from datetime import datetime
-            to_dt=datetime.fromisoformat(date_to.replace("Z","+00:00"))
-        except ValueError:
-            raise HTTPException(status_code=400,detail="Ngày kết thúc không hợp lệ")
-        where.append("a.CreatedAt<=?")
-        params.append(to_dt)
+        params.append(start)
+    if end:
+        where.append("a.CreatedAt<?" if exclusive else "a.CreatedAt<=?")
+        params.append(end)
 
-    where_sql=" AND ".join(where)
-    offset=(page-1)*page_size
-    order="a.CreatedAt DESC,a.LogID DESC" if sort=="created_desc" else "a.CreatedAt ASC,a.LogID ASC"
+    source = AUDIT_SOURCE + " WHERE " + " AND ".join(where)
+    order = "a.CreatedAt DESC,a.LogID DESC" if sort == "created_desc" else "a.CreatedAt ASC,a.LogID ASC"
     try:
         with get_connection() as connection:
-            cursor=connection.cursor()
-            cursor.execute("SELECT COUNT(*) FROM dbo.AuditLogs a WHERE "+where_sql,tuple(params))
-            total=int(cursor.fetchone()[0])
-            cursor.execute(
-                "SELECT a.LogID,a.UserID,u.FullName,u.Email,a.Action,a.Module,a.Description,a.Status,a.CreatedAt "
-                "FROM dbo.AuditLogs a LEFT JOIN dbo.Users u ON u.UserID=a.UserID WHERE "+where_sql+
-                " ORDER BY "+order+" OFFSET ? ROWS FETCH NEXT ? ROWS ONLY",
-                tuple(params+[offset,page_size]),
-            )
-            rows=cursor.fetchall()
-            items=[]
-            for row in rows:
-                items.append({
-                    "log_id":row[0],"user_id":row[1],"performer_name":row[2],"performer_email":row[3],
-                    "action":row[4],"module":row[5],"description":row[6],"status":row[7],
-                    "created_at":row[8].isoformat() if row[8] else None,
-                })
-    except HTTPException:
-        raise
+            cursor = connection.cursor()
+            total = cursor.execute("SELECT COUNT_BIG(*)" + source, params).fetchval()
+            rows = cursor.execute(
+                f"SELECT {AUDIT_COLUMNS}{source} ORDER BY {order} OFFSET ? ROWS FETCH NEXT ? ROWS ONLY",
+                [*params, (page - 1) * page_size, page_size],
+            ).fetchall()
     except Exception:
-        raise HTTPException(status_code=503,detail="Không thể truy vấn nhật ký")
-    pages=max(1,(total+page_size-1)//page_size)
-    return {"items":items,"total":total,"page":page,"page_size":page_size,"pages":pages}
+        raise HTTPException(status_code=503, detail="Không thể truy vấn nhật ký")
+    return {"items": [audit_item(row) for row in rows], "total": total, "page": page,
+            "page_size": page_size, "pages": max(1, (total + page_size - 1) // page_size)}
 
 
 @router.get("/audit-logs/{log_id}")
-def get_audit_log_detail(log_id:int,current_user=Depends(require_admin)):
-    if log_id<1:
-        raise HTTPException(status_code=400,detail="Mã nhật ký không hợp lệ")
+def get_audit_log_detail(log_id: int, current_user=Depends(require_admin)):
+    if log_id < 1:
+        raise HTTPException(status_code=400, detail="Mã nhật ký không hợp lệ")
     try:
         with get_connection() as connection:
-            cursor=connection.cursor()
-            cursor.execute(
-                "SELECT a.LogID,a.UserID,u.FullName,u.Email,a.Action,a.Module,a.Description,a.Status,a.CreatedAt "
-                "FROM dbo.AuditLogs a LEFT JOIN dbo.Users u ON u.UserID=a.UserID WHERE a.LogID=?",
-                (log_id,),
-            )
-            row=cursor.fetchone()
+            row = connection.cursor().execute(
+                f"SELECT {AUDIT_COLUMNS}{AUDIT_SOURCE} WHERE a.LogID=?", log_id,
+            ).fetchone()
     except Exception:
-        raise HTTPException(status_code=503,detail="Không thể truy vấn nhật ký")
+        raise HTTPException(status_code=503, detail="Không thể truy vấn nhật ký")
     if not row:
-        raise HTTPException(status_code=404,detail="Không tìm thấy nhật ký")
-    return {"log_id":row[0],"user_id":row[1],"performer_name":row[2],"performer_email":row[3],"action":row[4],"module":row[5],"description":row[6],"status":row[7],"created_at":row[8].isoformat() if row[8] else None}
+        raise HTTPException(status_code=404, detail="Không tìm thấy nhật ký")
+    return audit_item(row)
 
 
 @router.get("/security")
@@ -481,7 +474,7 @@ def admin_security(current_user=Depends(require_admin)):
         raise HTTPException(status_code=503,detail="Không thể lấy dữ liệu bảo mật")
     return {
         "overview":{"active_accounts":active,"inactive_accounts":inactive,"failed_logins_today":failed_today,"security_events_today":security_today},
-        "configuration":{"jwt_auth":"Bật","token_expiry_minutes":1440,"login_failure_limit":"5 lần / 15 phút","roles":"Admin/User","api_protection":"require_admin và kiểm tra UserID/IsActive theo database"},
-        "recent":[{"log_id":r[0],"action":r[1],"module":r[2],"status":r[3],"description":r[4],"created_at":r[5].isoformat() if r[5] else None} for r in rows],
+        "configuration":{"jwt_auth":"Bật","token_expiry_minutes":1440,"login_failure_limit":"5 lần / 15 phút","roles":"Admin/Doctor/User","api_protection":"require_admin, require_doctor, require_verified_doctor, require_user và kiểm tra UserID/IsActive theo database"},
+        "recent":[{"log_id":r[0],"action":r[1],"module":r[2],"status":r[3],"description":audit_description(r[1], r[4]),"created_at":r[5].isoformat() if r[5] else None} for r in rows],
         "recommendations":["Giữ JWT secret chỉ trong backend/.env","Kiểm tra tài khoản khóa trước khi cấp API","Rà soát AuditLogs thường xuyên","Không chia sẻ tài khoản Admin hiện có"]
     }

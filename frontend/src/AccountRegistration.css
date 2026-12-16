@@ -1,0 +1,10 @@
+.registration-field { display: grid; gap: 6px; min-width: 0; }
+.registration-field :is(input, select, textarea) {
+  width: 100%; min-width: 0; min-height: 42px; padding: 8px 10px; box-sizing: border-box;
+  border: 1px solid #aabfc3; border-radius: 8px; background: transparent; color: inherit; font: inherit;
+}
+.registration-field select { color-scheme: light; }
+[data-theme="dark"] .registration-field select { color-scheme: dark; }
+.registration-details { display: grid; gap: 10px; min-width: 0; }
+.registration-terms { display: flex; align-items: flex-start; gap: 8px; font-size: .875rem; }
+.registration-terms input { flex-shrink: 0; }

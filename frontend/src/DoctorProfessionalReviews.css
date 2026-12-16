@@ -1,0 +1,27 @@
+.professional-review-page, .professional-review-editor { min-width: 0; }
+.professional-review-toolbar { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; margin-block: 10px; }
+.professional-review-toolbar label, .professional-review-editor label { display: grid; gap: 5px; min-width: 0; }
+.professional-review-page :is(input, select, button), .professional-review-editor :is(select, textarea, button) {
+  max-width: 100%; box-sizing: border-box; min-height: 40px; padding: 7px 10px;
+  border: 1px solid #aabfc3; border-radius: 8px; color: inherit; background: transparent; font: inherit;
+}
+.professional-review-toolbar button[aria-pressed="true"] { background: #0f766e; color: #fff; }
+.professional-review-stats { display: flex; flex-wrap: wrap; gap: 12px 24px; }
+.professional-review-stats dd { margin: 2px 0 0; font-weight: 700; }
+.professional-review-table { max-width: 100%; overflow-x: auto; }
+.professional-review-table table { width: 100%; min-width: 560px; border-collapse: collapse; }
+.professional-review-table :is(th, td) { padding: 8px; text-align: left; border-bottom: 1px solid #aabfc3; overflow-wrap: anywhere; }
+.professional-review-editor fieldset { display: grid; gap: 12px; min-width: 0; border: 0; padding: 0; margin: 0; }
+.professional-review-editor textarea { width: 100%; resize: vertical; }
+.professional-review-editor dd { overflow-wrap: anywhere; white-space: pre-wrap; }
+.professional-review-confirm {
+  width: min(460px, calc(100% - 24px)); box-sizing: border-box; max-height: 90dvh; overflow: auto;
+  margin: auto; padding: 18px; border: 1px solid #aabfc3; border-radius: 12px; background: #fff; color: #142c34;
+}
+.professional-review-confirm::backdrop { background: rgb(10 31 44 / 62%); }
+[data-theme="dark"] .professional-review-confirm { background: #17252d; color: #dbe7ea; }
+[data-theme="dark"] :is(.professional-review-page, .professional-review-editor) select { color-scheme: dark; }
+@media (max-width: 650px) {
+  .dashboard-layout:has(.professional-review-page) > .shared-sidebar { width: 72px; min-width: 72px; }
+  .dashboard-layout:has(.professional-review-page) .main-content { padding-inline: 12px; }
+}

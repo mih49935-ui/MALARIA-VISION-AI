@@ -7,8 +7,20 @@ export default function AdminSecurity() {
   const [data,setData]=useState(null);
   const [loading,setLoading]=useState(true);
   const [error,setError]=useState("");
-  const load=async()=>{setLoading(true);setError("");try{setData(await getAdminSecurity());}catch(e){setError(e.message);}finally{setLoading(false);}};
-  useEffect(()=>{load();},[]);
+  const [revision, setRevision] = useState(0);
+  const load = () => { setLoading(true); setError(""); setRevision((value) => value + 1); };
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    getAdminSecurity({ signal }).then((result) => {
+      if (!signal.aborted) setData(result);
+    }).catch((err) => {
+      if (!signal.aborted) setError(err.message);
+    }).finally(() => {
+      if (!signal.aborted) setLoading(false);
+    });
+    return () => controller.abort();
+  }, [revision]);
   const overview=data?.overview||{};
   const config=data?.configuration||{};
   const format=(value)=>value?new Date(value).toLocaleString("vi-VN"):"—";

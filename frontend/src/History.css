@@ -251,7 +251,7 @@ html[data-theme="dark"] .history-v2-csv:hover:not(:disabled) {
 
 .history-v2-table {
     width: 100%;
-    min-width: 1050px;
+    min-width: 900px;
     border-collapse: collapse;
 }
 
@@ -783,5 +783,21 @@ html[data-theme="dark"] .history-v2-disclaimer {
     .history-v2-heading-actions {
         width: 100%;
         flex-wrap: wrap;
+    }
+}
+@media (max-width: 900px) {
+    .history-v2-heading,
+    .history-v2-heading-actions {
+        flex-wrap: wrap;
+    }
+
+    .history-v2-toolbar {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 650px) {
+    .history-v2-toolbar {
+        grid-template-columns: minmax(0, 1fr);
     }
 }

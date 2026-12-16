@@ -1,45 +1,57 @@
 from contextlib import asynccontextmanager
+from collections import Counter
+from analysis_assessment import assess_analysis
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import json
 import uuid
 
-from fastapi import FastAPI, Depends, HTTPException, File, Form, UploadFile, Query
+from fastapi import FastAPI, Depends, HTTPException, File, Request, UploadFile, Query
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+import runtime_environment
+from db import HOSTED
+from rate_limits import RollingLimit
+from request_limits import RequestBodyLimit
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.concurrency import run_in_threadpool
 
 from auth import router as auth_router
 from db import (
     test_db_connection,
-    get_history,
     clear_history,
     get_statistics,
     get_detailed_statistics,
     insert_analysis,
-    ensure_mobilenetv2_model,
     get_mobilenetv2_model_id,
-    get_owned_patient,
     get_history_page,
     get_analysis_detail,
 )
-from security import get_current_user, require_admin
+from security import get_current_user, require_user_or_admin
 from ai_inference import (
+    store_private_image,
     is_model_available,
     is_model_loaded,
-    load_mobilenetv2_model,
     predict_blood_cell,
     ImageValidationError,
     MAX_IMAGE_BYTES,
 )
 from ai_chat import router as ai_chat_router
-from patients import router as patients_router
 from gradcam import router as gradcam_router
 from model_evaluation import router as model_evaluation_router
 from reports import router as reports_router
 from statistics import router as statistics_router
 from admin import router as admin_router
+from admin_doctors import router as admin_doctors_router
+from doctor import router as doctor_router
+from professional_reviews import router as professional_reviews_router
+from messaging import doctor_router as doctor_messaging_router, user_router as user_messaging_router
+from user_portal import router as user_portal_router
 from audit_service import write_audit_log
+from notification_service import record_system_error
+from notifications import admin_router as admin_notifications_router, doctor_router as doctor_notifications_router, user_router as user_notifications_router
 
 
 # ==========================================
@@ -51,7 +63,7 @@ BASE_DIR = Path(__file__).resolve().parent
 PROJECT_DIR = BASE_DIR.parent
 
 FRONTEND_DIST = PROJECT_DIR / "frontend" / "dist"
-ANALYSIS_UPLOAD_DIR = PROJECT_DIR / "backend" / "uploads" / "analysis"
+ANALYSIS_UPLOAD_DIR = runtime_environment.upload_root() / "analysis"
 ANALYSIS_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 
@@ -61,7 +73,6 @@ ANALYSIS_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    ensure_mobilenetv2_model()
 
     print("===================================")
     print("MALARIA VISION AI")
@@ -75,7 +86,8 @@ app = FastAPI(
     title="MALARIA VISION AI",
     description="He thong AI ho tro phat hien ky sinh trung sot ret",
     version="1.0.0",
-    lifespan=lifespan
+    lifespan=lifespan,
+    openapi_url=None if HOSTED else "/openapi.json",
 )
 
 
@@ -83,18 +95,7 @@ app = FastAPI(
 # 3. CORS
 # ==========================================
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=[
-        "http://localhost:5173",
-        "http://127.0.0.1:5173",
-        "http://localhost:8000",
-        "http://127.0.0.1:8000"
-    ],
-    allow_credentials=True,
-    allow_methods=["GET","POST","PUT","PATCH","DELETE","OPTIONS"],
-    allow_headers=["Authorization","Content-Type","Accept"],
-)
+app.add_middleware(RequestBodyLimit, upload_limit=MAX_IMAGE_BYTES + 1024 * 1024)
 
 
 # ==========================================
@@ -103,12 +104,31 @@ app.add_middleware(
 
 app.include_router(auth_router)
 app.include_router(ai_chat_router)
-app.include_router(patients_router)
 app.include_router(gradcam_router)
 app.include_router(model_evaluation_router)
 app.include_router(reports_router)
 app.include_router(statistics_router)
 app.include_router(admin_router)
+app.include_router(admin_doctors_router)
+app.include_router(doctor_router)
+app.include_router(user_portal_router)
+app.include_router(professional_reviews_router)
+app.include_router(doctor_messaging_router)
+app.include_router(user_messaging_router)
+app.include_router(admin_notifications_router)
+app.include_router(doctor_notifications_router)
+app.include_router(user_notifications_router)
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_response(request, exc):
+    details = []
+    for error in exc.errors():
+        location = error["loc"]
+        if error["type"] in {"extra_forbidden", "invalid_key"}:
+            location = location[:1]
+        details.append({"loc": location, "msg": error["msg"], "type": error["type"]})
+    return JSONResponse(status_code=422, content={"detail": details})
 
 
 # ==========================================
@@ -120,17 +140,8 @@ def health():
 
     return {
         "status": "ok",
-        "service": "MALARIA VISION AI"
-    }
-
-
-@app.get("/api/admin/status")
-def admin_status(current_user=Depends(get_current_user)):
-    require_admin(current_user)
-    return {
-        "status": "ok",
-        "is_admin": True,
-        "user_id": current_user["UserID"],
+        "service": "MALARIA VISION AI",
+        "demo_mode": runtime_environment.DEMO_MODE,
     }
 
 
@@ -139,10 +150,11 @@ def admin_status(current_user=Depends(get_current_user)):
 # ==========================================
 
 @app.get("/api/test-db")
-def test_database():
+def test_database(current_user=Depends(get_current_user)):
 
     try:
-        return test_db_connection()
+        test_db_connection()
+        return {"status": "success", "database": "SQL Server"}
 
     except Exception:
         raise HTTPException(
@@ -158,14 +170,13 @@ def test_database():
 @app.get("/api/history")
 def get_history_api(
     search: str = Query("", max_length=200),
-    gender: str = Query(""),
     prediction: str = Query(""),
     date_from: str = Query(""),
     date_to: str = Query(""),
     sort: str = Query("desc"),
     page: int = Query(1, ge=1),
     page_size: int = Query(10, ge=1, le=100),
-    current_user=Depends(get_current_user),
+    current_user=Depends(require_user_or_admin),
 ):
     if prediction and prediction not in {"Parasitized", "Uninfected"}:
         raise HTTPException(status_code=400, detail="Kết quả AI không hợp lệ")
@@ -191,7 +202,7 @@ def get_history_api(
         raise HTTPException(status_code=400, detail="Khoảng thời gian không hợp lệ")
 
     result = get_history_page(
-        current_user["UserID"], search.strip(), gender.strip(), prediction,
+        current_user["UserID"], search.strip(), prediction,
         start, end, sort, page, page_size,
     )
 
@@ -201,11 +212,6 @@ def get_history_api(
         history.append({
             "id": str(record["AnalysisID"]),
             "analysis_id": record["AnalysisID"],
-            "patient_code": record.get("PatientCode"),
-            "patient_name": record.get("PatientName"),
-            "patient_age": record.get("PatientAge"),
-            "patient_gender": record.get("PatientGender"),
-            "sample_date": record.get("SampleDate"),
             "filename": record.get("ImageName"),
             "prediction": record.get("Prediction"),
             "confidence": record.get("Confidence"),
@@ -215,7 +221,6 @@ def get_history_api(
             "model_version": record.get("ModelVersion"),
             "performed_by": record.get("AccountName") or record.get("AccountEmail"),
             "status": record.get("Status") or "success",
-            "patient_id": record.get("PatientID"),
             "image_available": bool(record.get("ImagePath")),
             "created_at": created_at.isoformat() if isinstance(created_at, datetime) else None,
         })
@@ -228,25 +233,22 @@ def get_history_api(
 
 
 @app.delete("/api/history")
-def clear_history_api(current_user=Depends(get_current_user)):
+def clear_history_api(current_user=Depends(require_user_or_admin)):
     deleted = clear_history(current_user["UserID"])
     return {"deleted": deleted, "message": "Da xoa lich su phan tich"}
 
 
 @app.get("/api/history/{analysis_id}")
-def get_history_detail_api(analysis_id: int, current_user=Depends(get_current_user)):
+def get_history_detail_api(analysis_id: int, current_user=Depends(require_user_or_admin)):
     record = get_analysis_detail(current_user["UserID"], analysis_id)
     if not record:
         raise HTTPException(status_code=404, detail="Không tìm thấy lần phân tích")
     created_at = record.get("AnalyzedAt")
     return {
-        "analysis_id": record["AnalysisID"], "patient_id": record.get("PatientID"),
-        "patient_code": record.get("PatientCode"), "patient_name": record.get("LinkedPatientName") or record.get("PatientName"),
-        "patient_age": record.get("PatientAge"), "patient_gender": record.get("PatientGender"),
-        "patient_phone": record.get("Phone"), "patient_address": record.get("Address"),
-        "date_of_birth": record.get("DateOfBirth").isoformat() if record.get("DateOfBirth") else None,
-        "sample_date": record.get("SampleDate"), "filename": record.get("ImageName"),
+        "analysis_id": record["AnalysisID"],
+        "filename": record.get("ImageName"),
         "prediction": record.get("Prediction"), "confidence": record.get("Confidence"),
+        "assessment": assess_analysis(record.get("Prediction"), record.get("Confidence"), record.get("ModelName")),
         "parasitized_probability": record.get("ParasitizedProbability"), "uninfected_probability": record.get("UninfectedProbability"),
         "model_name": record.get("ModelName") or "MobileNetV2", "model_version": record.get("ModelVersion") or "1.0",
         "performed_by": record.get("AccountName") or record.get("AccountEmail"),
@@ -256,7 +258,7 @@ def get_history_detail_api(analysis_id: int, current_user=Depends(get_current_us
 
 
 @app.get("/api/history/{analysis_id}/image")
-def get_history_image_api(analysis_id: int, current_user=Depends(get_current_user)):
+def get_history_image_api(analysis_id: int, current_user=Depends(require_user_or_admin)):
     record = get_analysis_detail(current_user["UserID"], analysis_id)
     if not record:
         raise HTTPException(status_code=404, detail="Không tìm thấy lần phân tích")
@@ -269,10 +271,10 @@ def get_history_image_api(analysis_id: int, current_user=Depends(get_current_use
     if not path.is_file():
         raise HTTPException(status_code=404, detail="Không tìm thấy file ảnh phân tích")
     resolved = path.resolve()
-    upload_root = (PROJECT_DIR / "backend" / "uploads" / "analysis").resolve()
+    upload_root = ANALYSIS_UPLOAD_DIR.resolve()
     if not resolved.is_relative_to(upload_root):
         raise HTTPException(status_code=403, detail="Đường dẫn ảnh không hợp lệ")
-    return FileResponse(str(resolved), filename=record.get("ImageName") or resolved.name)
+    return FileResponse(str(resolved))
 
 
 # ==========================================
@@ -280,14 +282,14 @@ def get_history_image_api(analysis_id: int, current_user=Depends(get_current_use
 # ==========================================
 
 @app.get("/api/statistics")
-def statistics(current_user=Depends(get_current_user)):
+def statistics(current_user=Depends(require_user_or_admin)):
     return get_statistics(current_user["UserID"])
 
 
 @app.get("/api/statistics/detailed")
 def detailed_statistics(
     range_filter: str = Query("all", alias="range"),
-    current_user=Depends(get_current_user),
+    current_user=Depends(require_user_or_admin),
 ):
     if range_filter not in {"today", "7d", "30d", "all"}:
         raise HTTPException(status_code=400, detail="Khoảng thống kê không hợp lệ")
@@ -305,26 +307,23 @@ def detailed_statistics(
         start_utc = (today_vn - timedelta(days=29)).astimezone(timezone.utc)
 
     records = get_detailed_statistics(current_user["UserID"], start_utc)
-    filtered = []
-    for prediction, created_at in records:
-        if created_at is None:
-            continue
-        if created_at.tzinfo is None:
-            created_at = created_at.replace(tzinfo=timezone.utc)
-        filtered.append((prediction, created_at.astimezone(vn_tz)))
+    by_prediction = Counter()
+    by_day = Counter()
+    by_month = Counter()
+    for local_day, prediction, count in records:
+        by_prediction[prediction] += count
+        by_day[local_day] += count
+        by_month[local_day.year, local_day.month] += count
 
-    total = len(filtered)
-    parasitized = sum(1 for prediction, _ in filtered if prediction == "Parasitized")
-    uninfected = sum(1 for prediction, _ in filtered if prediction == "Uninfected")
+    total = sum(by_prediction.values())
+    parasitized = by_prediction["Parasitized"]
+    uninfected = by_prediction["Uninfected"]
     parasitized_rate = round(parasitized * 100 / total, 2) if total else 0.0
     uninfected_rate = round(uninfected * 100 / total, 2) if total else 0.0
 
-    today_count = sum(1 for _, created_vn in filtered if created_vn.date() == today_vn.date())
+    today_count = by_day[today_vn.date()]
     month_start = today_vn.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
-    month_count = sum(
-        1 for _, created_vn in filtered
-        if created_vn.year == month_start.year and created_vn.month == month_start.month
-    )
+    month_count = by_month[month_start.year, month_start.month]
 
     day_count = 1 if range_filter == "today" else 7 if range_filter == "7d" else 30
     day_start = today_vn if range_filter == "today" else today_vn - timedelta(days=day_count - 1)
@@ -332,7 +331,7 @@ def detailed_statistics(
     daily = []
     for offset in range(day_count):
         day = (day_start + timedelta(days=offset)).replace(hour=0, minute=0, second=0, microsecond=0)
-        count = sum(1 for _, created_vn in filtered if created_vn.date() == day.date())
+        count = by_day[day.date()]
         daily.append({"date": day.strftime("%Y-%m-%d"), "label": day.strftime("%d/%m"), "count": count})
 
     monthly = []
@@ -343,10 +342,7 @@ def detailed_statistics(
             month += 12
             year -= 1
         month_date = datetime(year, month, 1, tzinfo=vn_tz)
-        count = sum(
-            1 for _, created_vn in filtered
-            if created_vn.year == month_date.year and created_vn.month == month_date.month
-        )
+        count = by_month[year, month]
         monthly.append({"month": month_date.strftime("%Y-%m"), "label": month_date.strftime("%m/%Y"), "count": count})
 
     return {
@@ -368,7 +364,7 @@ def detailed_statistics(
 # ==========================================
 
 @app.get("/api/ai/status")
-def ai_status():
+def ai_status(current_user=Depends(get_current_user)):
 
     available = is_model_available()
     loaded = is_model_loaded()
@@ -397,22 +393,16 @@ def model_info(current_user=Depends(get_current_user)):
         report = json.load(report_file)
     split = report.get("split", {})
 
-    inference_ready = False
-    inference_error = None
-    if checkpoint_path.is_file():
-        try:
-            load_mobilenetv2_model()
-            inference_ready = is_model_loaded()
-        except Exception as exc:
-            inference_error = str(exc)
+    checkpoint_available = checkpoint_path.is_file()
+    model_loaded = is_model_loaded()
 
     return {
         "model_name": "MobileNetV2",
         "version": "1.0",
-        "checkpoint_available": checkpoint_path.is_file(),
-        "model_loaded": is_model_loaded(),
-        "inference_ready": inference_ready,
-        "inference_error": inference_error,
+        "checkpoint_available": checkpoint_available,
+        "model_loaded": model_loaded,
+        "inference_ready": checkpoint_available and model_loaded,
+        "inference_error": None,
         "image_size": [224, 224],
         "threshold": report.get("label_semantics", {}).get("threshold", 0.5),
         "accuracy": report.get("test_accuracy"),
@@ -428,102 +418,66 @@ def model_info(current_user=Depends(get_current_user)):
     }
 
 
+prediction_limit = RollingLimit(15, 60)
+
+
 @app.post("/api/ai/predict")
-def predict_ai_file(
+async def predict_ai_file(
+    request: Request,
     file: UploadFile = File(...),
-    patient_code: str = Form(""),
-    patient_name: str = Form(""),
-    patient_age: int | None = Form(None),
-    patient_gender: str = Form(""),
-    sample_date: str = Form(""),
-    patient_id: int | None = Form(None),
-    current_user=Depends(get_current_user),
+    current_user=Depends(require_user_or_admin),
 ):
-    patient_code = patient_code.strip()
-    patient_name = patient_name.strip()
-    patient_gender = patient_gender.strip()
-    sample_date = sample_date.strip()
-
-    if not patient_code:
-        raise HTTPException(status_code=400, detail="Vui lòng nhập mã bệnh nhân")
-    if not patient_name:
-        raise HTTPException(status_code=400, detail="Vui lòng nhập họ tên bệnh nhân")
-    if patient_age is None:
-        raise HTTPException(status_code=400, detail="Vui lòng nhập tuổi bệnh nhân")
-    if patient_age < 0 or patient_age > 150:
-        raise HTTPException(status_code=400, detail="Tuổi bệnh nhân không hợp lệ")
-
+    prediction_limit.require(current_user["UserID"])
+    form = await request.form()
+    if set(form.keys()) - {"file"}:
+        raise HTTPException(status_code=422, detail="API chỉ nhận tệp ảnh; metadata hồ sơ không còn được hỗ trợ")
+    stored_path = None
+    persisted = False
     try:
         content = file.file.read(MAX_IMAGE_BYTES + 1)
-
         if len(content) > MAX_IMAGE_BYTES:
-            raise HTTPException(
-                status_code=413,
-                detail="Dung lượng ảnh vượt quá 10 MB",
-            )
+            raise HTTPException(status_code=413, detail="Dung lượng ảnh vượt quá 10 MB")
 
-        result = predict_blood_cell(
-            content=content,
-            content_type=file.content_type,
-            filename=file.filename,
-        )
-
-        stored_extension = Path(file.filename or "").suffix.lower() or ".png"
-        stored_filename = f"{uuid.uuid4().hex}{stored_extension}"
-        stored_path = ANALYSIS_UPLOAD_DIR / stored_filename
-        stored_path.write_bytes(content)
-
+        result = predict_blood_cell(content=content, content_type=file.content_type, filename=file.filename)
+        target = ANALYSIS_UPLOAD_DIR / f"{uuid.uuid4().hex}.png"
+        store_private_image(content, target)
+        stored_path = target
+        source_name = (file.filename or "").replace("\\", "/").rsplit("/", 1)[-1]
+        source_name = "".join(character for character in source_name if character.isprintable())[:200]
         created_at = datetime.now(timezone.utc)
         record = {
             "UserID": current_user["UserID"],
             "ModelID": get_mobilenetv2_model_id(),
             "AccountName": current_user.get("FullName"),
             "AccountEmail": current_user.get("Email"),
-            "PatientCode": patient_code,
-            "PatientName": patient_name,
-            "PatientAge": patient_age,
-            "PatientGender": patient_gender,
-            "SampleDate": sample_date,
-            "ImageName": file.filename,
+            "ImageName": target.name if HOSTED else source_name or target.name,
             "ImagePath": str(stored_path),
             "Prediction": result["predicted_label"],
             "Confidence": max(result["parasitized_probability"], result["uninfected_probability"]),
             "ParasitizedProbability": result["parasitized_probability"],
             "UninfectedProbability": result["uninfected_probability"],
             "ModelName": result["model_name"],
-            "PatientID": patient_id,
             "AnalyzedAt": created_at,
         }
-
-        if patient_id is not None:
-            patient = get_owned_patient(current_user["UserID"], patient_id)
-            if not patient:
-                raise HTTPException(status_code=404, detail="Không tìm thấy hồ sơ bệnh nhân")
-            if not bool(patient.get("IsActive", True)):
-                raise HTTPException(status_code=400, detail="Hồ sơ bệnh nhân đã được lưu trữ")
-
-            record["PatientID"] = patient_id
-
         analysis_id = insert_analysis(record)
+        persisted = True
         result["history_id"] = str(analysis_id)
         result["saved_to_history"] = True
-
+        result["confidence"] = record["Confidence"]
+        result["assessment"] = assess_analysis(record["Prediction"], record["Confidence"], record["ModelName"])
         write_audit_log(current_user["UserID"], "AI_PREDICT", "AIAnalysis", f"Phân tích AI đã lưu kết quả #{analysis_id}", "Success")
-
         return result
-
     except ImageValidationError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     except HTTPException:
         raise
-    except (FileNotFoundError, RuntimeError) as exc:
-        raise HTTPException(status_code=503, detail=str(exc))
+    except (FileNotFoundError, RuntimeError):
+        raise HTTPException(status_code=503, detail="Mô hình phân tích hiện không khả dụng.") from None
     except Exception:
-        raise HTTPException(
-            status_code=500,
-            detail="Không thể lưu kết quả phân tích vào SQL Server",
-        )
-
+        raise HTTPException(status_code=500, detail="Không thể lưu kết quả phân tích vào SQL Server")
+    finally:
+        if stored_path is not None and not persisted:
+            stored_path.unlink(missing_ok=True)
 
 # ==========================================
 # 10. PHAN TICH AI (API CU - GIU NGUYEN)
@@ -531,7 +485,7 @@ def predict_ai_file(
 
 @app.post("/api/predict")
 def predict(
-    current_user=Depends(get_current_user)
+    current_user=Depends(require_user_or_admin)
 ):
 
     raise HTTPException(
@@ -544,7 +498,7 @@ def predict(
 # 11. HIEN THI GIAO DIEN REACT
 # ==========================================
 
-if FRONTEND_DIST.exists() and (
+if not runtime_environment.DEMO_MODE and FRONTEND_DIST.exists() and (
     FRONTEND_DIST / "index.html"
 ).exists():
 
@@ -573,7 +527,8 @@ if FRONTEND_DIST.exists() and (
     def react_pages(full_path: str):
 
         # Khong ghi de API
-        if full_path == "api" or full_path.startswith("api/"):
+        first_segment = full_path.split("/", 1)[0].lower()
+        if first_segment in {"api", "uploads", ".demo"} or full_path.lower().startswith("backend/uploads/"):
             raise HTTPException(
                 status_code=404,
                 detail="API khong ton tai"
@@ -604,6 +559,8 @@ else:
     @app.get("/", include_in_schema=False)
     def frontend_not_built():
 
+        if runtime_environment.DEMO_MODE:
+            return {"frontend": "http://127.0.0.1:5174", "demo_mode": True}
         return {
             "error": "Frontend chua duoc build",
             "instruction": "Chay npm run build trong frontend"
@@ -612,15 +569,44 @@ else:
 
 @app.middleware("http")
 async def security_headers(request, call_next):
-    response = await call_next(request)
+    if HOSTED and request.url.scheme != "https":
+        return JSONResponse(status_code=400, content={"detail": "HTTPS required"})
+    try:
+        response = await call_next(request)
+    except Exception:
+        if not request.url.path.startswith("/api/"):
+            raise
+        response = JSONResponse(status_code=500, content={"detail": "Loi may chu."})
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "no-referrer"
     response.headers["Permissions-Policy"] = "camera=(), microphone=(), geolocation=()"
-    response.headers["Cache-Control"] = "no-store"
-    response.headers["Content-Security-Policy"] = "default-src 'self'; img-src 'self' data: blob:; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' http://127.0.0.1:8000 http://localhost:8000"
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["Content-Security-Policy"] = "default-src 'self'; img-src 'self' data: blob:; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' http://127.0.0.1:8000 http://localhost:8000; object-src 'none'; frame-ancestors 'none'; frame-src 'self' blob:; base-uri 'self'; form-action 'self'"
+    if HOSTED:
+        response.headers["Strict-Transport-Security"] = "max-age=31536000"
+        response.headers["Content-Security-Policy"] = response.headers["Content-Security-Policy"].replace(
+            " http://127.0.0.1:8000 http://localhost:8000", ""
+        )
     if response.status_code == 401:
-        write_audit_log(None, "UNAUTHORIZED_ACCESS", "Security", f"Từ chối truy cập API: {request.url.path}", "Failure")
+        await run_in_threadpool(write_audit_log, None, "UNAUTHORIZED_ACCESS", "Security", None, "Failure")
     elif response.status_code == 403:
-        write_audit_log(None, "ACCESS_FORBIDDEN", "Security", f"Từ chối truy cập API do thiếu quyền: {request.url.path}", "Failure")
+        await run_in_threadpool(write_audit_log, None, "ACCESS_FORBIDDEN", "Security", None, "Failure")
+    elif response.status_code >= 500 and request.url.path.startswith("/api/"):
+        await run_in_threadpool(record_system_error)
     return response
+
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[] if HOSTED else ["http://127.0.0.1:5174", "http://localhost:5174"] if runtime_environment.DEMO_MODE else [
+        "http://localhost:5173",
+        "http://127.0.0.1:5173",
+        "http://localhost:8000",
+        "http://127.0.0.1:8000"
+    ],
+    allow_credentials=False,
+    allow_methods=["GET","POST","PUT","PATCH","DELETE","OPTIONS"],
+    allow_headers=["Authorization","Content-Type","Accept"],
+    expose_headers=["Retry-After"],
+)

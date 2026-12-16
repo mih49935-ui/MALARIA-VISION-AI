@@ -5,22 +5,67 @@ from pathlib import Path
 
 import pyodbc
 from dotenv import load_dotenv
+import runtime_environment
 
 
-load_dotenv(Path(__file__).resolve().with_name(".env"))
+if os.getenv("APP_ENV", "local") == "local":
+    load_dotenv(Path(__file__).resolve().with_name(".env"))
 
 DB_SERVER = os.getenv("DB_SERVER")
 DB_NAME = os.getenv("DB_NAME")
 DB_USER = os.getenv("DB_USER")
-DB_PASSWORD = os.getenv("DB_PASSWORD")
+
+
+def _local_runtime_password():
+    """Read the Windows user-bound credential without exposing it in the environment."""
+    import ctypes
+    from ctypes import wintypes
+
+    class Blob(ctypes.Structure):
+        _fields_ = [("size", wintypes.DWORD), ("data", ctypes.c_void_p)]
+
+    encrypted = Path(__file__).with_name(".env.sql-runtime.dpapi").read_bytes()
+    buffer = ctypes.create_string_buffer(encrypted)
+    source = Blob(len(encrypted), ctypes.addressof(buffer))
+    result = Blob()
+    if not ctypes.windll.crypt32.CryptUnprotectData(
+        ctypes.byref(source), None, None, None, None, 1, ctypes.byref(result)
+    ):
+        raise RuntimeError("Cannot unlock the local SQL credential for this Windows user")
+    try:
+        return ctypes.string_at(result.data, result.size).decode("ascii")
+    finally:
+        ctypes.memset(result.data, 0, result.size)
+        ctypes.windll.kernel32.LocalFree(ctypes.c_void_p(result.data))
+
+
+APP_ENV = os.getenv("APP_ENV", "local")
+if APP_ENV not in ("local", "production"):
+    raise RuntimeError("Invalid APP_ENV")
+HOSTED = APP_ENV == "production"
+
+if DB_NAME and DB_NAME.casefold() == "malariaai_db":
+    if DB_USER != "malaria_backend_runtime":
+        raise RuntimeError("MalariaAI_DB requires the application login")
+    DB_PASSWORD = os.getenv("DB_PASSWORD") if HOSTED else _local_runtime_password()
+else:
+    DB_PASSWORD = os.getenv("DB_PASSWORD")
 
 if not all((DB_SERVER, DB_NAME, DB_USER, DB_PASSWORD)):
     raise RuntimeError("Thieu cau hinh SQL Server trong .env")
 
+if any(";" in field for field in (DB_SERVER, DB_NAME, DB_USER)):
+    raise RuntimeError("Invalid SQL connection settings")
+if HOSTED and DB_USER != "malaria_backend_runtime":
+    raise RuntimeError("Hosted SQL requires the application login")
+_local = DB_SERVER.split("\\")[0].split(",")[0].lower() in {
+    ".", "localhost", "127.0.0.1", os.getenv("COMPUTERNAME", "").lower() or "localhost"
+}
+_driver = 18 if HOSTED else 17
 CONNECTION_STRING = (
-    f"DRIVER={{ODBC Driver 17 for SQL Server}};"
-    f"SERVER={DB_SERVER};DATABASE={DB_NAME};UID={DB_USER};PWD={DB_PASSWORD};"
-    "Encrypt=yes;TrustServerCertificate=yes;Connection Timeout=10"
+    f"DRIVER={{ODBC Driver {_driver} for SQL Server}};"
+    f"SERVER={DB_SERVER};DATABASE={DB_NAME};UID={DB_USER};PWD={{" + DB_PASSWORD.replace("}", "}}") + "};"
+    f"Encrypt=yes;TrustServerCertificate={'yes' if _local and not HOSTED else 'no'};Connection Timeout=10"
 )
 
 
@@ -28,6 +73,12 @@ CONNECTION_STRING = (
 def get_connection():
     connection = pyodbc.connect(CONNECTION_STRING)
     try:
+        if runtime_environment.DEMO_MODE:
+            with connection.cursor() as cursor:
+                identity = tuple(cursor.execute("SELECT DB_NAME(), ORIGINAL_LOGIN()").fetchone())
+                if identity != (runtime_environment.DEMO_DB, runtime_environment.DEMO_SQL_LOGIN):
+                    raise RuntimeError("DEMO may only connect to MalariaAI_DB_DEMO")
+            connection.rollback()
         yield connection
     finally:
         connection.close()
@@ -144,28 +195,25 @@ def insert_analysis(record: dict):
             "UserID, ModelID, ImageName, ImagePath, Prediction, Confidence, AnalyzedAt, "
             "PatientCode, PatientName, PatientAge, PatientGender, SampleDate, AccountName, AccountEmail, "
             "ParasitizedProbability, UninfectedProbability, ModelName, Status, PatientID "
-            ") OUTPUT INSERTED.AnalysisID VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'success', ?)",
+            ") OUTPUT INSERTED.AnalysisID VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, NULL, ?, ?, ?, ?, ?, 'success', NULL)",
             (
                 record["UserID"], record["ModelID"], record["ImageName"], record["ImagePath"],
-                record["Prediction"], record["Confidence"], record["AnalyzedAt"], record["PatientCode"],
-                record["PatientName"], record["PatientAge"], record["PatientGender"], record["SampleDate"],
+                record["Prediction"], record["Confidence"], record["AnalyzedAt"],
                 record["AccountName"], record["AccountEmail"], record["ParasitizedProbability"],
-                record["UninfectedProbability"], record["ModelName"], record.get("PatientID"),
+                record["UninfectedProbability"], record["ModelName"],
             ),
         )
         analysis_id = cursor.fetchone()[0]
         connection.commit()
-
     return analysis_id
-
 
 def get_history(user_id: int, limit: int = 100):
     with get_connection() as connection:
         cursor = connection.cursor()
         cursor.execute(
             "SELECT TOP (?) AnalysisID, UserID, ImageName, Prediction, Confidence, AnalyzedAt, "
-            "PatientCode, PatientName, PatientAge, PatientGender, SampleDate, AccountName, AccountEmail, "
-            "ParasitizedProbability, UninfectedProbability, ModelName, Status, PatientID "
+            "AccountName, AccountEmail, "
+            "ParasitizedProbability, UninfectedProbability, ModelName, Status "
             "FROM dbo.AnalysisHistory WHERE UserID = ? AND Status = 'success' "
             "ORDER BY AnalyzedAt DESC",
             (limit, user_id),
@@ -214,35 +262,23 @@ def get_statistics(user_id: int):
 
 
 def get_detailed_statistics(user_id: int, start_utc=None):
+    query = """
+        SELECT local_day, prediction_label, COUNT_BIG(*) AS analysis_count
+        FROM (
+            SELECT CONVERT(date, DATEADD(hour, 7, AnalyzedAt)) AS local_day,
+                Prediction COLLATE Latin1_General_100_BIN2 AS prediction_label,
+                DATALENGTH(Prediction) AS label_bytes
+            FROM dbo.AnalysisHistory
+            WHERE UserID = ? AND Status = 'success' AND AnalyzedAt IS NOT NULL
+    """
+    parameters = [user_id]
+    if start_utc is not None:
+        query += " AND AnalyzedAt >= ?"
+        parameters.append(start_utc)
+    query += ") AS analyses GROUP BY local_day, prediction_label, label_bytes"
     with get_connection() as connection:
         cursor = connection.cursor()
-        if start_utc is None:
-            cursor.execute(
-                "SELECT Prediction, AnalyzedAt FROM dbo.AnalysisHistory "
-                "WHERE UserID = ? AND Status='success'",
-                (user_id,),
-            )
-        else:
-            cursor.execute(
-                "SELECT Prediction, AnalyzedAt FROM dbo.AnalysisHistory "
-                "WHERE UserID = ? AND Status='success' AND AnalyzedAt >= ?",
-                (user_id, start_utc),
-            )
-        return cursor.fetchall()
-
-
-def register_model_mobilenetv2(model_path: str, model_name: str):
-    with get_connection() as connection:
-        cursor = connection.cursor()
-        cursor.execute(
-            "INSERT INTO dbo.Models (ModelName, ModelPath, CreatedAt) "
-            "OUTPUT INSERTED.ModelID VALUES (?, ?, SYSUTCDATETIME())",
-            (model_name, model_path),
-        )
-        model_id = cursor.fetchone()[0]
-        connection.commit()
-
-    return model_id
+        return cursor.execute(query, parameters).fetchall()
 
 
 def update_analysis_with_model_id(analysis_id: int, model_id: int):
@@ -273,48 +309,42 @@ def ensure_mobilenetv2_model():
 
     with get_connection() as connection:
         cursor = connection.cursor()
+        lock_result = cursor.execute(
+            "DECLARE @lock_result int; "
+            "EXEC @lock_result = sys.sp_getapplock "
+            "@Resource=N'MALARIA_VISION_AI:MobileNetV2:1.0:registration', "
+            "@LockMode=N'Exclusive', @LockOwner=N'Transaction', "
+            "@LockTimeout=15000, @DbPrincipal=N'public'; "
+            "SELECT @lock_result"
+        ).fetchval()
+        if lock_result is None or lock_result < 0:
+            raise RuntimeError("Cannot acquire the MobileNetV2 registration lock")
+
         cursor.execute(
-            "SELECT ModelID FROM dbo.AIModels WHERE ModelName=? AND Version=? AND ModelPath=?",
+            "SELECT ModelID FROM dbo.AIModels WITH (UPDLOCK,HOLDLOCK) WHERE ModelName=? AND Version=? AND ModelPath=?",
             (model_name, version, model_path),
         )
         existing = cursor.fetchone()
 
         if existing:
-            model_id = existing[0]
-            cursor.execute(
-                "UPDATE dbo.AIModels SET Accuracy=?, PrecisionScore=?, RecallScore=?, F1Score=? "
-                "WHERE ModelID=?",
-                (
-                    float(report["test_accuracy"]),
-                    float(report["parasitized_precision"]),
-                    float(report["parasitized_recall"]),
-                    float(report["parasitized_f1"]),
-                    model_id,
-                ),
-            )
-        else:
-            cursor.execute(
-                "INSERT INTO dbo.AIModels "
-                "(ModelName, Version, ModelPath, Accuracy, PrecisionScore, RecallScore, F1Score, CreatedAt) "
-                "OUTPUT INSERTED.ModelID "
-                "VALUES (?, ?, ?, ?, ?, ?, ?, SYSUTCDATETIME())",
-                (
-                    model_name,
-                    version,
-                    model_path,
-                    float(report["test_accuracy"]),
-                    float(report["parasitized_precision"]),
-                    float(report["parasitized_recall"]),
-                    float(report["parasitized_f1"]),
-                ),
-            )
-            model_id = cursor.fetchone()[0]
+            return existing[0]
 
         cursor.execute(
-            "UPDATE dbo.AnalysisHistory SET ModelID=? "
-            "WHERE ModelID IS NULL AND Status='success' AND ModelName=?",
-            (model_id, model_name),
+            "INSERT INTO dbo.AIModels "
+            "(ModelName, Version, ModelPath, Accuracy, PrecisionScore, RecallScore, F1Score, CreatedAt) "
+            "OUTPUT INSERTED.ModelID "
+            "VALUES (?, ?, ?, ?, ?, ?, ?, SYSUTCDATETIME())",
+            (
+                model_name,
+                version,
+                model_path,
+                float(report["test_accuracy"]),
+                float(report["parasitized_precision"]),
+                float(report["parasitized_recall"]),
+                float(report["parasitized_f1"]),
+            ),
         )
+        model_id = cursor.fetchone()[0]
         connection.commit()
 
     return model_id
@@ -333,34 +363,18 @@ def get_mobilenetv2_model_id():
         )
         row = cursor.fetchone()
 
-    if not row:
-        raise RuntimeError("Chưa đăng ký mô hình MobileNetV2 trong AIModels")
-    return row[0]
+    # First actual use registers the checkpoint. Startup never backfills history.
+    return row[0] if row else ensure_mobilenetv2_model()
 
 
-def get_owned_patient(user_id: int, patient_id: int):
-    with get_connection() as connection:
-        cursor = connection.cursor()
-        cursor.execute(
-            "SELECT PatientID,PatientCode,FullName,DateOfBirth,Gender,Phone,Address,Notes,IsActive "
-            "FROM dbo.Patients WHERE PatientID=? AND UserID=?",
-            (patient_id, user_id),
-        )
-        row = cursor.fetchone()
-    return row_to_dict(cursor, row) if row else None
-
-
-def get_history_page(user_id: int, search="", gender="", prediction="", date_from=None, date_to=None, sort="desc", page=1, page_size=10):
+def get_history_page(user_id: int, search="", prediction="", date_from=None, date_to=None, sort="desc", page=1, page_size=10):
     where = ["h.UserID = ?", "h.Status = 'success'"]
     params = [user_id]
 
     if search:
-        where.append("(CAST(h.AnalysisID AS varchar(20)) LIKE ? OR h.PatientCode LIKE ? OR h.PatientName LIKE ?)")
+        where.append("CAST(h.AnalysisID AS varchar(20)) LIKE ?")
         pattern = f"%{search}%"
-        params.extend([pattern, pattern, pattern])
-    if gender:
-        where.append("h.PatientGender = ?")
-        params.append(gender)
+        params.append(pattern)
     if prediction:
         where.append("h.Prediction = ?")
         params.append(prediction)
@@ -376,12 +390,18 @@ def get_history_page(user_id: int, search="", gender="", prediction="", date_fro
 
     with get_connection() as connection:
         cursor = connection.cursor()
-        cursor.execute(f"SELECT COUNT(*) FROM dbo.AnalysisHistory h WHERE {where_sql}", tuple(params))
-        total = cursor.fetchone()[0]
+        counts = cursor.execute(
+            "SELECT COUNT(*), "
+            "SUM(CASE WHEN h.Prediction='Parasitized' THEN 1 ELSE 0 END), "
+            "SUM(CASE WHEN h.Prediction='Uninfected' THEN 1 ELSE 0 END) "
+            f"FROM dbo.AnalysisHistory h WHERE {where_sql}",
+            tuple(params),
+        ).fetchone()
+        total, parasitized, uninfected = (value or 0 for value in counts)
 
         cursor.execute(
-            "SELECT h.AnalysisID,h.UserID,h.PatientID,h.PatientCode,h.PatientName,h.PatientAge,h.PatientGender,"
-            "h.SampleDate,h.ImageName,h.ImagePath,h.Prediction,h.Confidence,h.ParasitizedProbability,"
+            "SELECT h.AnalysisID,h.UserID,"
+            "h.ImageName,h.ImagePath,h.Prediction,h.Confidence,h.ParasitizedProbability,"
             "h.UninfectedProbability,h.ModelName,h.AnalyzedAt,h.AccountName,h.AccountEmail,h.Status,"
             "m.Version AS ModelVersion "
             "FROM dbo.AnalysisHistory h "
@@ -390,28 +410,8 @@ def get_history_page(user_id: int, search="", gender="", prediction="", date_fro
             "ORDER BY h.AnalyzedAt " + ("ASC" if sort == "asc" else "DESC") + " OFFSET ? ROWS FETCH NEXT ? ROWS ONLY",
             tuple(params + [offset, page_size]),
         )
-        rows = cursor.fetchall()
-
-    result = []
-    for row in rows:
-        values = dict(zip([column[0] for column in cursor.description], row))
-        result.append(values)
-
-    parasitized = 0
-    uninfected = 0
-    if total:
-        with get_connection() as connection:
-            cursor = connection.cursor()
-            cursor.execute(
-                "SELECT "
-                "SUM(CASE WHEN h.Prediction='Parasitized' THEN 1 ELSE 0 END),"
-                "SUM(CASE WHEN h.Prediction='Uninfected' THEN 1 ELSE 0 END) "
-                f"FROM dbo.AnalysisHistory h WHERE {where_sql}",
-                tuple(params),
-            )
-            counts = cursor.fetchone()
-            parasitized = counts[0] or 0
-            uninfected = counts[1] or 0
+        columns = [column[0] for column in cursor.description]
+        result = [dict(zip(columns, row)) for row in cursor.fetchall()]
 
     return {"total": total, "parasitized": parasitized, "uninfected": uninfected,
             "page": page, "page_size": page_size,
@@ -423,15 +423,92 @@ def get_analysis_detail(user_id: int, analysis_id: int):
     with get_connection() as connection:
         cursor = connection.cursor()
         cursor.execute(
-            "SELECT h.AnalysisID,h.UserID,h.PatientID,h.PatientCode,h.PatientName,h.PatientAge,h.PatientGender,"
-            "h.SampleDate,h.ImageName,h.ImagePath,h.Prediction,h.Confidence,h.ParasitizedProbability,"
+            "SELECT h.AnalysisID,h.UserID,"
+            "h.ImageName,h.ImagePath,h.Prediction,h.Confidence,h.ParasitizedProbability,"
             "h.UninfectedProbability,h.ModelName,h.AnalyzedAt,h.AccountName,h.AccountEmail,h.Status,"
-            "m.Version AS ModelVersion,p.FullName AS LinkedPatientName,p.DateOfBirth,p.Phone,p.Address "
+            "m.Version AS ModelVersion "
             "FROM dbo.AnalysisHistory h "
             "LEFT JOIN dbo.AIModels m ON m.ModelID=h.ModelID "
-            "LEFT JOIN dbo.Patients p ON p.PatientID=h.PatientID AND p.UserID=h.UserID "
             "WHERE h.AnalysisID=? AND h.UserID=?",
             (analysis_id, user_id),
         )
         row = cursor.fetchone()
     return dict(zip([column[0] for column in cursor.description], row)) if row else None
+
+
+def get_doctor_profile_by_user_id(user_id: int):
+    with get_connection() as connection:
+        cursor = connection.cursor()
+        cursor.execute("SELECT OBJECT_ID(N'dbo.DoctorProfiles', N'U')")
+        if cursor.fetchone()[0] is None:
+            return None
+        cursor.execute(
+            "SELECT DoctorID, UserID, FullName, Specialization, Qualification, Workplace, "
+            "YearsOfExperience, Biography, AvatarUrl, VerificationStatus, VerifiedBy, "
+            "VerifiedAt, VerificationNote, IsDemo, IsActive, CreatedAt, UpdatedAt "
+            "FROM dbo.DoctorProfiles WHERE UserID = ?",
+            (user_id,),
+        )
+        row = cursor.fetchone()
+    return row_to_dict(cursor, row) if row else None
+
+
+def get_doctor_overview_counts(user_id: int, doctor_id: int | None):
+    counts = {
+        "pending_reviews": 0,
+        "in_review_count": 0,
+        "completed_reviews": 0,
+        "active_shares": 0,
+        "unread_notifications": 0,
+    }
+    with get_connection() as connection:
+        cursor = connection.cursor()
+        cursor.execute(
+            "SELECT COUNT(*) FROM dbo.Notifications WHERE UserID = ? AND IsRead = 0",
+            (user_id,),
+        )
+        counts["unread_notifications"] = int(cursor.fetchone()[0] or 0)
+        if doctor_id is not None:
+            cursor.execute(
+                "SELECT "
+                "SUM(CASE WHEN Status = 'PENDING' THEN 1 ELSE 0 END), "
+                "SUM(CASE WHEN Status = 'IN_REVIEW' THEN 1 ELSE 0 END), "
+                "SUM(CASE WHEN Status = 'COMPLETED' THEN 1 ELSE 0 END) "
+                "FROM dbo.ReviewRequests WHERE DoctorID = ?",
+                (doctor_id,),
+            )
+            row = cursor.fetchone()
+            if row:
+                counts["pending_reviews"] = int(row[0] or 0)
+                counts["in_review_count"] = int(row[1] or 0)
+                counts["completed_reviews"] = int(row[2] or 0)
+
+            cursor.execute(
+                "SELECT COUNT(*) FROM dbo.AnalysisShares "
+                "WHERE DoctorID = ? AND IsActive = 1 AND RevokedAt IS NULL "
+                "AND (ExpiresAt IS NULL OR ExpiresAt > SYSUTCDATETIME())",
+                (doctor_id,),
+            )
+            counts["active_shares"] = int(cursor.fetchone()[0] or 0)
+    return counts
+
+
+def get_user_portal_overview(user_id: int):
+    stats = get_statistics(user_id)
+    with get_connection() as connection:
+        cursor = connection.cursor()
+        cursor.execute(
+            "SELECT COUNT(*) FROM dbo.ReviewRequests WHERE UserID = ?",
+            (user_id,),
+        )
+        review_requests_count = int(cursor.fetchone()[0] or 0)
+        cursor.execute(
+            "SELECT COUNT(*) FROM dbo.Notifications WHERE UserID = ? AND IsRead = 0",
+            (user_id,),
+        )
+        unread_notifications = int(cursor.fetchone()[0] or 0)
+    return {
+        **stats,
+        "review_requests_count": review_requests_count,
+        "unread_notifications": unread_notifications,
+    }

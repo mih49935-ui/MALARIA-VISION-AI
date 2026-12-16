@@ -11,6 +11,8 @@ from reportlab.lib.enums import TA_CENTER
 from reportlab.lib.utils import ImageReader
 from reportlab.pdfbase import pdfmetrics
 from reportlab.pdfbase.ttfonts import TTFont
+from runtime_environment import upload_root
+from analysis_assessment import ASSESSMENT_TITLE, assess_analysis
 
 from reportlab.platypus import (
     SimpleDocTemplate,
@@ -30,12 +32,10 @@ from reportlab.platypus import (
 BASE_DIR = Path(__file__).resolve().parent
 PROJECT_DIR = BASE_DIR.parent
 
-UPLOAD_DIR = (
-    BASE_DIR / "uploads" / "analysis"
-).resolve()
+UPLOAD_DIR = (upload_root() / "analysis").resolve()
 
 GRADCAM_DIR = (
-    BASE_DIR / "uploads" / "gradcam"
+    upload_root() / "gradcam"
 ).resolve()
 
 TEAL = colors.HexColor("#0F766E")
@@ -56,12 +56,12 @@ def register_fonts():
         os.environ.get("WINDIR", r"C:\Windows")
     ) / "Fonts"
 
-    regular = font_dir / "arial.ttf"
-    bold = font_dir / "arialbd.ttf"
+    regular = Path(os.environ.get("PDF_FONT_REGULAR") or font_dir / "arial.ttf")
+    bold = Path(os.environ.get("PDF_FONT_BOLD") or font_dir / "arialbd.ttf")
 
     if not regular.is_file() or not bold.is_file():
         raise RuntimeError(
-            "Không tìm thấy font Arial hỗ trợ tiếng Việt"
+            "Không tìm thấy phông chữ PDF hỗ trợ tiếng Việt"
         )
 
     if "ReportArial" not in pdfmetrics.getRegisteredFontNames():
@@ -409,26 +409,6 @@ def create_analysis_pdf(record):
             record.get("AnalysisID")
         ),
         (
-            "Mã bệnh nhân",
-            record.get("PatientCode")
-        ),
-        (
-            "Họ và tên",
-            record.get("PatientName")
-        ),
-        (
-            "Tuổi",
-            record.get("PatientAge")
-        ),
-        (
-            "Giới tính",
-            record.get("PatientGender")
-        ),
-        (
-            "Ngày lấy mẫu",
-            record.get("SampleDate")
-        ),
-        (
             "Ngày phân tích",
             format_datetime(
                 record.get("AnalyzedAt")
@@ -460,7 +440,7 @@ def create_analysis_pdf(record):
             )
         ),
         (
-            "Điểm dự đoán",
+            "Độ tin cậy của mô hình",
             format_probability(
                 record.get("Confidence")
             )
@@ -674,11 +654,16 @@ def create_analysis_pdf(record):
     # IV. LƯU Ý CHUYÊN MÔN
     # ======================================
 
+    assessment = assess_analysis(record.get("Prediction"), record.get("Confidence"), record.get("ModelName"))
     warning_section = [
         Paragraph(
-            "IV. LƯU Ý CHUYÊN MÔN",
+            f"IV. {ASSESSMENT_TITLE}",
             heading_style
         ),
+
+        *(paragraph(message) for message in (
+            assessment["messages"] if assessment else ("Chưa có nhận định MobileNetV2 cho kết quả này.",)
+        )),
 
         paragraph(
             "Kết quả AI chỉ phục vụ nghiên cứu và học tập. "
@@ -916,12 +901,11 @@ def create_statistics_pdf(statistics, exported_by, filters):
     summary_data = [
         ["Chỉ số", "Giá trị"],
         ["Tổng lượt phân tích", str(total)],
-        ["Tổng số bệnh nhân được phân tích", str(statistics.get("total_patients") or 0)],
         ["Số lượt dự đoán Parasitized", str(parasitized)],
         ["Số lượt dự đoán Uninfected", str(uninfected)],
         ["Tỷ lệ Parasitized", f"{float(statistics.get('parasitized_rate') or 0):.2f}%"],
         ["Tỷ lệ Uninfected", f"{float(statistics.get('uninfected_rate') or 0):.2f}%"],
-        ["Điểm dự đoán trung bình", "Chưa có dữ liệu" if statistics.get("average_confidence_percent") is None else f"{float(statistics['average_confidence_percent']):.2f}%"],
+        ["Độ tin cậy trung bình của mô hình", "Chưa có dữ liệu" if statistics.get("average_confidence_percent") is None else f"{float(statistics['average_confidence_percent']):.2f}%"],
     ]
     summary = Table(summary_data, colWidths=[330, 170])
     summary.setStyle(TableStyle([
@@ -945,11 +929,8 @@ def create_statistics_pdf(statistics, exported_by, filters):
     story.append(Paragraph("TỔNG QUAN", styles["heading"]))
     story.append(summary)
 
-    temp_dir = Path(__import__("tempfile").gettempdir())
-
-    pie_path = temp_dir / f"malaria_stats_pie_{os.getpid()}.png"
-    line_path = temp_dir / f"malaria_stats_line_{os.getpid()}.png"
-    bar_path = temp_dir / f"malaria_stats_bar_{os.getpid()}.png"
+    # Each export owns its chart buffers, including on exceptions.
+    pie_path, line_path, bar_path = BytesIO(), BytesIO(), BytesIO()
 
     time_mode = filters.get("time_mode", "day")
     time_series = statistics.get("by_month") if time_mode == "month" else statistics.get("by_year") if time_mode == "year" else statistics.get("by_day")
@@ -962,38 +943,12 @@ def create_statistics_pdf(statistics, exported_by, filters):
     _draw_bar_chart(bar_path, prediction_series)
 
     story.append(Paragraph("BIỂU ĐỒ", styles["heading"]))
-    chart_table = Table([[Image(str(pie_path), width=250, height=150), Image(str(line_path), width=250, height=150)]], colWidths=[250, 250])
+    chart_table = Table([[Image(pie_path, width=250, height=150), Image(line_path, width=250, height=150)]], colWidths=[250, 250])
     chart_table.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("BOX", (0, 0), (-1, -1), 0.25, BORDER)]))
     story.append(chart_table)
     story.append(Spacer(1, 8))
-    story.append(Image(str(bar_path), width=500, height=295))
+    story.append(Image(bar_path, width=500, height=295))
 
-    def distribution_table(title, rows):
-        story.append(Paragraph(title, styles["heading"]))
-        data = [["Nhóm", "Số lượt", "Parasitized", "Uninfected"]]
-        for row in rows or []:
-            data.append([str(row.get("group", "Không rõ")), str(row.get("count") or 0), str(row.get("parasitized") or 0), str(row.get("uninfected") or 0)])
-        if len(data) == 1:
-            data.append(["Không có dữ liệu", "0", "0", "0"])
-        table = Table(data, colWidths=[150, 110, 120, 120])
-        table.setStyle(TableStyle([
-            ("FONTNAME", (0, 0), (-1, 0), "ReportArialBold"),
-            ("FONTNAME", (0, 1), (-1, -1), "ReportArial"),
-            ("FONTSIZE", (0, 0), (-1, -1), 8),
-            ("BACKGROUND", (0, 0), (-1, 0), TEAL),
-            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-            ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, LIGHT]),
-            ("BOX", (0, 0), (-1, -1), 0.5, BORDER),
-            ("INNERGRID", (0, 0), (-1, -1), 0.25, BORDER),
-            ("ALIGN", (1, 0), (-1, -1), "CENTER"),
-            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
-        ]))
-        story.append(table)
-
-    distribution_table("THỐNG KÊ THEO GIỚI TÍNH", statistics.get("by_gender") or [])
-    distribution_table("THỐNG KÊ THEO NHÓM TUỔI", statistics.get("by_age_group") or [])
-
-    story.append(Paragraph("BẢNG TỔNG HỢP THEO THỜI GIAN", styles["heading"]))
     time_data = [["Mốc thời gian", "Tổng lượt", "Parasitized", "Uninfected", "Confidence TB"]]
     prediction_map = {str(row.get("period")): row for row in prediction_series}
     for row in time_series:
@@ -1009,7 +964,7 @@ def create_statistics_pdf(statistics, exported_by, filters):
         ])
     if len(time_data) == 1:
         time_data.append(["Không có dữ liệu", "0", "0", "0", "Chưa có dữ liệu"])
-    time_table = Table(time_data, colWidths=[120, 85, 100, 100, 95])
+    time_table = Table(time_data, repeatRows=1, colWidths=[120, 85, 100, 100, 95])
     time_table.setStyle(TableStyle([
         ("FONTNAME", (0, 0), (-1, 0), "ReportArialBold"),
         ("FONTNAME", (0, 1), (-1, -1), "ReportArial"),
@@ -1031,13 +986,6 @@ def create_statistics_pdf(statistics, exported_by, filters):
     ))
 
     doc.build(story)
-
-    try:
-        pie_path.unlink(missing_ok=True)
-        line_path.unlink(missing_ok=True)
-        bar_path.unlink(missing_ok=True)
-    except OSError:
-        pass
 
     buffer.seek(0)
     return buffer

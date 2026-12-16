@@ -1,22 +1,38 @@
 import time
 import uuid
-from io import BytesIO
+from functools import lru_cache
 from pathlib import Path
+from threading import Lock
 
 import numpy as np
 from PIL import Image, ImageOps
+from ai_inference import MAX_IMAGE_PIXELS, MAX_IMAGE_SIDE
+from runtime_environment import upload_root
 
 
 ALGORITHM_VERSION = "gradcam-v1"
 TARGET_LAYER_NAME = "Conv_1"
 INNER_MODEL_NAME = "mobilenetv2_1.00_224"
 PROJECT_DIR = Path(__file__).resolve().parent.parent
-GRADCAM_DIR = PROJECT_DIR / "backend" / "uploads" / "gradcam"
+GRADCAM_DIR = upload_root() / "gradcam"
 GRADCAM_DIR.mkdir(parents=True, exist_ok=True)
+_grad_model_lock = Lock()
 
 
 class GradCAMError(RuntimeError):
     pass
+
+
+@lru_cache(maxsize=1)
+def _build_grad_model(model):
+    import tensorflow as tf
+
+    try:
+        inner = model.get_layer(INNER_MODEL_NAME)
+        target_layer = inner.get_layer(TARGET_LAYER_NAME)
+    except ValueError as exc:
+        raise GradCAMError("Không tìm thấy lớp tích chập phù hợp trong mô hình lồng nhau") from exc
+    return tf.keras.Model(inputs=inner.input, outputs=[target_layer.output, inner.output])
 
 
 def _blue_yellow_red_colormap(normalized: np.ndarray) -> np.ndarray:
@@ -41,14 +57,16 @@ def generate_gradcam(original_path: Path, model, predicted_label: str):
 
     try:
         with Image.open(original_path) as source:
+            width, height = source.size
+            if min(width, height) < 16 or max(width, height) > MAX_IMAGE_SIDE or width * height > MAX_IMAGE_PIXELS:
+                raise GradCAMError("Kích thước ảnh gốc không hợp lệ")
             source.verify()
         with Image.open(original_path) as source:
             original = ImageOps.exif_transpose(source).convert("RGB")
+    except GradCAMError:
+        raise
     except Exception as exc:
         raise GradCAMError("Ảnh gốc không hợp lệ hoặc không thể đọc") from exc
-
-    if original.width < 16 or original.height < 16 or original.width > 10000 or original.height > 10000:
-        raise GradCAMError("Kích thước ảnh gốc không hợp lệ")
 
     import tensorflow as tf
 
@@ -61,16 +79,8 @@ def generate_gradcam(original_path: Path, model, predicted_label: str):
     if tuple(tensor.shape) != (1, 224, 224, 3):
         raise GradCAMError("Tensor tiền xử lý không hợp lệ")
 
-    try:
-        inner = model.get_layer(INNER_MODEL_NAME)
-        target_layer = inner.get_layer(TARGET_LAYER_NAME)
-    except ValueError as exc:
-        raise GradCAMError("Không tìm thấy lớp tích chập phù hợp trong mô hình lồng nhau") from exc
-
-    grad_model = tf.keras.Model(
-        inputs=inner.input,
-        outputs=[target_layer.output, inner.output],
-    )
+    with _grad_model_lock:
+        grad_model = _build_grad_model(model)
 
     with tf.GradientTape() as tape:
         tape.watch(tensor)
@@ -121,8 +131,16 @@ def generate_gradcam(original_path: Path, model, predicted_label: str):
     stem = uuid.uuid4().hex
     heatmap_path = GRADCAM_DIR / f"{stem}_heatmap.png"
     overlay_path = GRADCAM_DIR / f"{stem}_overlay.png"
-    heatmap_image.save(heatmap_path, format="PNG", optimize=True)
-    overlay_image.save(overlay_path, format="PNG", optimize=True)
+    written = []
+    try:
+        for path, image in ((heatmap_path, heatmap_image), (overlay_path, overlay_image)):
+            with path.open("xb") as output:
+                written.append(path)
+                image.save(output, format="PNG", optimize=True)
+    except Exception:
+        for path in written:
+            path.unlink(missing_ok=True)
+        raise
 
     elapsed_ms = max(1, int((time.perf_counter() - start) * 1000))
 

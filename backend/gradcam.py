@@ -3,24 +3,25 @@ from pathlib import Path
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
 
-from security import get_current_user
+from security import require_user_or_admin
 from db import get_mobilenetv2_model_id
 from ai_inference import load_mobilenetv2_model
 from gradcam_repository import get_owned_gradcam_record, insert_or_update_gradcam_result
 from gradcam_service import generate_gradcam, GradCAMError, ALGORITHM_VERSION, TARGET_LAYER_NAME
+from runtime_environment import upload_root
 
 
 router = APIRouter(prefix="/api/gradcam", tags=["Grad-CAM"])
 PROJECT_DIR = Path(__file__).resolve().parent.parent
-UPLOAD_ROOT = (PROJECT_DIR / "backend" / "uploads").resolve()
+UPLOAD_ROOT = upload_root().resolve()
 
 
-def _resolve_relative(path_value: str) -> Path:
+def _resolve_relative(path_value: str, folder: str = "gradcam") -> Path:
     path = Path(path_value)
     if not path.is_absolute():
         path = PROJECT_DIR / path
     resolved = path.resolve()
-    if not resolved.is_relative_to(UPLOAD_ROOT):
+    if resolved.parent != UPLOAD_ROOT / folder:
         raise HTTPException(status_code=403, detail="Đường dẫn Grad-CAM không hợp lệ")
     return resolved
 
@@ -36,7 +37,7 @@ def _owned_record(user_id: int, analysis_id: int):
 
 
 @router.post("/{analysis_id}")
-def create_gradcam(analysis_id: int, current_user=Depends(get_current_user)):
+def create_gradcam(analysis_id: int, current_user=Depends(require_user_or_admin)):
     owned = _owned_record(current_user["UserID"], analysis_id)
     analysis = owned["analysis"]
     existing = owned["gradcam"]
@@ -70,7 +71,7 @@ def create_gradcam(analysis_id: int, current_user=Depends(get_current_user)):
     if not image_path_value:
         raise HTTPException(status_code=404, detail="Ảnh gốc của lần phân tích không còn tồn tại")
 
-    original_path = _resolve_relative(image_path_value)
+    original_path = _resolve_relative(image_path_value, "analysis")
     if not original_path.is_file():
         raise HTTPException(status_code=404, detail="Ảnh gốc của lần phân tích không còn tồn tại")
 
@@ -78,6 +79,8 @@ def create_gradcam(analysis_id: int, current_user=Depends(get_current_user)):
     if predicted_label not in {"Parasitized", "Uninfected"}:
         raise HTTPException(status_code=409, detail="Không xác định được lớp mục tiêu cho kết quả phân tích")
 
+    generated = None
+    persisted = False
     try:
         model = load_mobilenetv2_model()
         generated = generate_gradcam(original_path, model, predicted_label)
@@ -92,12 +95,17 @@ def create_gradcam(analysis_id: int, current_user=Depends(get_current_user)):
             "ProcessingTimeMs": generated["processing_time_ms"],
             "AlgorithmVersion": generated["algorithm_version"],
         })
+        persisted = True
     except GradCAMError as exc:
         raise HTTPException(status_code=422, detail=str(exc))
-    except (FileNotFoundError, RuntimeError) as exc:
-        raise HTTPException(status_code=503, detail=str(exc))
+    except (FileNotFoundError, RuntimeError):
+        raise HTTPException(status_code=503, detail="Dịch vụ Grad-CAM hiện không khả dụng.") from None
     except Exception:
         raise HTTPException(status_code=500, detail="Không thể tạo và lưu kết quả Grad-CAM")
+    finally:
+        if generated and not persisted:
+            for key in ("heatmap_path", "overlay_path"):
+                _resolve_relative(generated[key]).unlink(missing_ok=True)
 
     return {
         "analysis_id": analysis_id,
@@ -120,7 +128,7 @@ def create_gradcam(analysis_id: int, current_user=Depends(get_current_user)):
 
 
 @router.get("/{analysis_id}")
-def get_gradcam_info(analysis_id: int, current_user=Depends(get_current_user)):
+def get_gradcam_info(analysis_id: int, current_user=Depends(require_user_or_admin)):
     owned = _owned_record(current_user["UserID"], analysis_id)
     analysis = owned["analysis"]
     existing = owned["gradcam"]
@@ -156,16 +164,18 @@ def get_gradcam_info(analysis_id: int, current_user=Depends(get_current_user)):
 def get_gradcam_image(
     analysis_id: int,
     kind: str = Query("overlay", pattern="^(heatmap|overlay|original)$"),
-    current_user=Depends(get_current_user),
+    current_user=Depends(require_user_or_admin),
 ):
     owned = _owned_record(current_user["UserID"], analysis_id)
     analysis = owned["analysis"]
 
     if kind == "original":
-        original = _resolve_relative(analysis.get("ImagePath") or "")
+        if not analysis.get("ImagePath"):
+            raise HTTPException(404, "Anh goc khong con ton tai")
+        original = _resolve_relative(analysis["ImagePath"], "analysis")
         if not original.is_file():
             raise HTTPException(status_code=404, detail="Ảnh gốc không còn tồn tại")
-        return FileResponse(str(original), filename=analysis.get("ImageName") or "original.png")
+        return FileResponse(str(original))
 
     existing = owned["gradcam"]
     if not existing:

@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import Response
 
-from security import get_current_user
+from security import require_user_or_admin
 from pdf_service import create_analysis_pdf, create_statistics_pdf
 from gradcam_repository import get_owned_gradcam_record
 from db import get_history_page
@@ -29,12 +29,11 @@ router = APIRouter(
 @router.get("/history/excel")
 def export_history_excel(
     search: str = Query("", max_length=200),
-    gender: str = Query(""),
     prediction: str = Query(""),
     date_from: str = Query(""),
     date_to: str = Query(""),
     sort: str = Query("desc"),
-    current_user=Depends(get_current_user),
+    current_user=Depends(require_user_or_admin),
 ):
     if prediction and prediction not in {"Parasitized", "Uninfected"}:
         raise HTTPException(status_code=400, detail="Kết quả AI không hợp lệ")
@@ -63,7 +62,6 @@ def export_history_excel(
         result = get_history_page(
             current_user["UserID"],
             search.strip(),
-            gender.strip(),
             prediction,
             start,
             end,
@@ -80,7 +78,6 @@ def export_history_excel(
         )
         filters = {
             "search": search.strip(),
-            "gender": gender.strip(),
             "prediction": prediction,
             "date_from": date_from,
             "date_to": date_to,
@@ -121,12 +118,11 @@ def export_history_excel(
 @router.get("/history/csv")
 def export_history_csv(
     search: str = Query("", max_length=200),
-    gender: str = Query(""),
     prediction: str = Query(""),
     date_from: str = Query(""),
     date_to: str = Query(""),
     sort: str = Query("desc"),
-    current_user=Depends(get_current_user),
+    current_user=Depends(require_user_or_admin),
 ):
     if prediction and prediction not in {"Parasitized", "Uninfected"}:
         raise HTTPException(status_code=400, detail="Kết quả AI không hợp lệ")
@@ -194,7 +190,6 @@ def export_history_csv(
             result = get_history_page(
                 current_user["UserID"],
                 search.strip(),
-                gender.strip(),
                 prediction,
                 start,
                 end,
@@ -209,25 +204,19 @@ def export_history_csv(
             page += 1
 
         headers = [
-            "STT", "Mã phân tích", "Mã bệnh nhân", "Họ tên bệnh nhân", "Tuổi", "Giới tính",
-            "Ngày lấy mẫu", "Kết quả dự đoán AI", "Điểm dự đoán (%)", "Điểm Parasitized (%)",
-            "Điểm Uninfected (%)", "Mô hình AI", "Phiên bản mô hình", "Ngày giờ phân tích", "Người thực hiện",
+            "STT", "Mã phân tích", "Kết quả dự đoán AI", "Độ tin cậy (%)",
+            "Điểm Parasitized (%)", "Điểm Uninfected (%)", "Mô hình AI", "Phiên bản mô hình",
+            "Ngày giờ phân tích", "Người thực hiện",
         ]
-
         text_buffer = io.StringIO(newline="")
         writer = csv.writer(text_buffer, delimiter=",", quoting=csv.QUOTE_MINIMAL)
         writer.writerow(headers)
 
         for index, record in enumerate(records, start=1):
             performed_by = record.get("AccountName") or record.get("AccountEmail")
-            writer.writerow([
+            row = [
                 index,
                 safe_csv(record.get("AnalysisID")),
-                safe_csv(record.get("PatientCode")),
-                safe_csv(record.get("PatientName")),
-                safe_csv(record.get("PatientAge")),
-                safe_csv(record.get("PatientGender")),
-                format_date(record.get("SampleDate")),
                 safe_csv(record.get("Prediction")),
                 format_percent(record.get("Confidence")),
                 format_percent(record.get("ParasitizedProbability")),
@@ -236,7 +225,8 @@ def export_history_csv(
                 safe_csv(record.get("ModelVersion")),
                 safe_csv(record.get("AnalyzedAt")),
                 safe_csv(performed_by),
-            ])
+            ]
+            writer.writerow(row)
 
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         filename = f"MALARIA_AI_Lich_su_{timestamp}.csv"
@@ -267,7 +257,7 @@ def export_statistics_pdf(
     date_from: str = Query(""),
     date_to: str = Query(""),
     time_mode: str = Query("day"),
-    current_user=Depends(get_current_user),
+    current_user=Depends(require_user_or_admin),
 ):
     if range_filter not in {"all", "today", "7d", "30d"}:
         raise HTTPException(status_code=400, detail="Khoảng thống kê không hợp lệ")
@@ -308,7 +298,7 @@ def export_statistics_excel(
     date_from: str = Query(""),
     date_to: str = Query(""),
     time_mode: str = Query("day"),
-    current_user=Depends(get_current_user),
+    current_user=Depends(require_user_or_admin),
 ):
     if range_filter not in {"all", "today", "7d", "30d"}:
         raise HTTPException(status_code=400, detail="Khoảng thống kê không hợp lệ")
@@ -366,7 +356,7 @@ def export_statistics_excel(
 )
 def export_analysis_pdf(
     analysis_id: int,
-    current_user=Depends(get_current_user),
+    current_user=Depends(require_user_or_admin),
 ):
     if analysis_id <= 0:
         raise HTTPException(
@@ -435,7 +425,7 @@ def export_statistics_advanced_excel(
     date_from: str = Query(""),
     date_to: str = Query(""),
     time_mode: str = Query("day"),
-    current_user=Depends(get_current_user),
+    current_user=Depends(require_user_or_admin),
 ):
     if range_filter not in {"all", "today", "7d", "30d"}:
         raise HTTPException(status_code=400, detail="Khoảng thống kê không hợp lệ")
@@ -481,7 +471,7 @@ def export_statistics_advanced_csv(
     date_from: str = Query(""),
     date_to: str = Query(""),
     time_mode: str = Query("day"),
-    current_user=Depends(get_current_user),
+    current_user=Depends(require_user_or_admin),
 ):
     if range_filter not in {"all", "today", "7d", "30d"}:
         raise HTTPException(status_code=400, detail="Khoảng thống kê không hợp lệ")
@@ -509,7 +499,7 @@ def export_statistics_advanced_csv(
         headers = [
             "STT", "Mốc thống kê", "Tổng lượt", "Parasitized", "Uninfected",
             "Tỷ lệ Parasitized (%)", "Tỷ lệ Uninfected (%)",
-            "Điểm dự đoán trung bình (%)", "Giới tính", "Nhóm tuổi",
+            "Điểm dự đoán trung bình (%)",
         ]
         text_buffer = io.StringIO(newline="")
         writer = csv.writer(text_buffer, delimiter=",", quoting=csv.QUOTE_MINIMAL)
@@ -531,17 +521,18 @@ def export_statistics_advanced_csv(
             period = str(row.get("period", ""))
             pred = prediction_map.get(period, {})
             confidence = row.get("average_confidence")
+            count = int(row.get("count") or 0)
+            parasitized = int(pred.get("parasitized") or 0)
+            uninfected = int(pred.get("uninfected") or 0)
             writer.writerow([
                 index,
                 safe_csv(period),
-                int(row.get("count") or 0),
-                int(pred.get("parasitized") or 0),
-                int(pred.get("uninfected") or 0),
-                f"{float(statistics.get('parasitized_rate') or 0):.2f}",
-                f"{float(statistics.get('uninfected_rate') or 0):.2f}",
+                count,
+                parasitized,
+                uninfected,
+                f"{parasitized * 100 / count:.2f}" if count else "0.00",
+                f"{uninfected * 100 / count:.2f}" if count else "0.00",
                 "" if confidence is None else f"{float(confidence):.2f}",
-                "",
-                "",
             ])
 
         if not time_series:
@@ -549,7 +540,7 @@ def export_statistics_advanced_csv(
                 1, "Không có dữ liệu", 0, 0, 0,
                 f"{float(statistics.get('parasitized_rate') or 0):.2f}",
                 f"{float(statistics.get('uninfected_rate') or 0):.2f}",
-                "", "", "",
+                "",
             ])
 
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")

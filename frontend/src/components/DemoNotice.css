@@ -1,0 +1,19 @@
+.demo-notice {
+  display: block;
+  color: #526c76;
+  font-size: 0.75rem;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+[data-theme="dark"] .demo-notice {
+  color: #b4c9d1;
+}
+
+.shared-header-context { min-width: 0; }
+.shared-header-context .breadcrumb + .demo-notice { margin-top: 3px; }
+.auth-form-heading .demo-notice { margin-top: 8px; }
+
+@media (max-width: 650px) {
+  .shared-header-context .breadcrumb + .demo-notice { margin-top: 0; }
+}

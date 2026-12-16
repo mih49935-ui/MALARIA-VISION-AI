@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 import {
   RefreshCw,
@@ -27,12 +27,13 @@ import {
 } from "./services/historyApi.js";
 
 import GradCAM from "./GradCAM.jsx";
+import ReviewRequestForm from "./ReviewRequestForm.jsx";
 import "./History.css";
 import "./PrintReport.css";
+import AnalysisAssessment from "./components/AnalysisAssessment.jsx";
 
 const initialFilters = {
   search: "",
-  gender: "",
   prediction: "",
   date_from: "",
   date_to: "",
@@ -41,7 +42,7 @@ const initialFilters = {
   page_size: 10,
 };
 
-export default function History({ goToPatient }) {
+export default function History({ initialAnalysisId }) {
   const [filters, setFilters] = useState(initialFilters);
 
   const [data, setData] = useState({
@@ -52,14 +53,16 @@ export default function History({ goToPatient }) {
     history: [],
   });
 
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [revision, setRevision] = useState(0);
   const [error, setError] = useState("");
   const [success, setSuccess] = useState("");
 
   const [detail, setDetail] = useState(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [imageUrl, setImageUrl] = useState("");
-  const [thumbUrls, setThumbUrls] = useState({});
+  const detailRequest = useRef(null);
+  const previewRequest = useRef(null);
 
   const [downloadingId, setDownloadingId] = useState(null);
   const [exportingExcel, setExportingExcel] = useState(false);
@@ -70,52 +73,33 @@ export default function History({ goToPatient }) {
   const [previewLoading, setPreviewLoading] = useState(false);
   const previewIframeRef = useRef(null);
 
+  const [reviewOpen, setReviewOpen] = useState(false);
+
   // ==========================================
   // 1. TẢI DANH SÁCH LỊCH SỬ
   // ==========================================
 
-  const load = async () => {
-    setLoading(true);
-    setError("");
-
-    try {
-      const result = await getHistory(filters);
-
-      setData(result);
-
-      setThumbUrls((old) => {
-        Object.values(old).forEach((url) =>
-          URL.revokeObjectURL(url)
-        );
-
-        return {};
-      });
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setLoading(false);
-    }
-  };
+  const prepareLoad = () => { setLoading(true); setError(""); };
+  const load = () => { prepareLoad(); setRevision((value) => value + 1); };
 
   useEffect(() => {
-    load();
-  }, [
-    filters.page,
-    filters.page_size,
-    filters.sort,
-    filters.gender,
-    filters.prediction,
-    filters.date_from,
-    filters.date_to,
-    filters.search,
-  ]);
+    const controller = new AbortController();
+    const { signal } = controller;
+    getHistory(filters, signal).then((result) => {
+      if (!signal.aborted) setData(result);
+    }).catch((err) => {
+      if (!signal.aborted) setError(err.message);
+    }).finally(() => {
+      if (!signal.aborted) setLoading(false);
+    });
+    return () => controller.abort();
+  }, [filters, revision]);
 
-  useEffect(() => {
-    return () => {
-      Object.values(thumbUrls).forEach((url) =>
-        URL.revokeObjectURL(url)
-      );
-    };
+  useEffect(() => () => { if (imageUrl) URL.revokeObjectURL(imageUrl); }, [imageUrl]);
+  useEffect(() => () => { if (previewPdfUrl) URL.revokeObjectURL(previewPdfUrl); }, [previewPdfUrl]);
+  useEffect(() => () => {
+    detailRequest.current?.abort();
+    previewRequest.current?.abort();
   }, []);
 
   useEffect(() => {
@@ -129,6 +113,7 @@ export default function History({ goToPatient }) {
   }, [success]);
 
   const update = (field, value) => {
+    prepareLoad();
     setFilters((current) => ({
       ...current,
       [field]: value,
@@ -140,38 +125,48 @@ export default function History({ goToPatient }) {
   // 2. XEM CHI TIẾT PHÂN TÍCH
   // ==========================================
 
-  const openDetail = async (analysisId) => {
+  const openDetail = useCallback(async (analysisId) => {
+    detailRequest.current?.abort();
+    const controller = new AbortController();
+    detailRequest.current = controller;
+    const { signal } = controller;
     setDetailLoading(true);
     setDetail(null);
     setImageUrl("");
     setPdfError("");
 
     try {
-      const result = await getHistoryDetail(analysisId);
-
+      const result = await getHistoryDetail(analysisId, signal);
+      if (signal.aborted) return;
       setDetail(result);
-
       if (result.image_available) {
         try {
-          setImageUrl(
-            await getHistoryImageBlob(analysisId)
-          );
+          const url = await getHistoryImageBlob(analysisId, signal);
+          if (signal.aborted) URL.revokeObjectURL(url);
+          else setImageUrl(url);
         } catch {
-          setImageUrl("");
+          if (!signal.aborted) setImageUrl("");
         }
       }
     } catch (err) {
-      setError(err.message);
+      if (!signal.aborted) setError(err.message);
     } finally {
-      setDetailLoading(false);
+      if (!signal.aborted) setDetailLoading(false);
     }
-  };
+  }, []);
+
+  useEffect(() => {
+    if (!initialAnalysisId) return;
+    const timer = setTimeout(() => openDetail(initialAnalysisId), 0);
+    return () => {
+      clearTimeout(timer);
+      detailRequest.current?.abort();
+    };
+  }, [initialAnalysisId, openDetail]);
 
   const closeDetail = () => {
-    if (imageUrl) {
-      URL.revokeObjectURL(imageUrl);
-    }
-
+    detailRequest.current?.abort();
+    setDetailLoading(false);
     setImageUrl("");
     setDetail(null);
     setPdfError("");
@@ -208,28 +203,28 @@ export default function History({ goToPatient }) {
   };
 
   const handlePreviewPdf = async (analysisId) => {
+    previewRequest.current?.abort();
+    const controller = new AbortController();
+    previewRequest.current = controller;
+    const { signal } = controller;
     setPreviewLoading(true);
     setPreviewPdfUrl("");
     setError("");
 
     try {
-      const blob = await getAnalysisPdfBlob(analysisId);
-
-      const url = URL.createObjectURL(blob);
-
-      setPreviewPdfUrl(url);
+      const blob = await getAnalysisPdfBlob(analysisId, signal);
+      if (!signal.aborted) setPreviewPdfUrl(URL.createObjectURL(blob));
     } catch (err) {
-      setError(err.message);
+      if (!signal.aborted) setError(err.message);
     } finally {
-      setPreviewLoading(false);
+      if (!signal.aborted) setPreviewLoading(false);
     }
   };
 
   const closePreviewPdf = () => {
-    setPreviewPdfUrl((currentUrl) => {
-      if (currentUrl) URL.revokeObjectURL(currentUrl);
-      return "";
-    });
+    previewRequest.current?.abort();
+    setPreviewPdfUrl("");
+    setPreviewLoading(false);
   };
 
   const formatDate = (value) => {
@@ -267,7 +262,6 @@ export default function History({ goToPatient }) {
     try {
       await downloadHistoryExcel({
         search: filters.search,
-        gender: filters.gender,
         prediction: filters.prediction,
         date_from: filters.date_from,
         date_to: filters.date_to,
@@ -292,7 +286,6 @@ export default function History({ goToPatient }) {
     try {
       await downloadHistoryCsv({
         search: filters.search,
-        gender: filters.gender,
         prediction: filters.prediction,
         date_from: filters.date_from,
         date_to: filters.date_to,
@@ -403,21 +396,9 @@ export default function History({ goToPatient }) {
             onChange={(e) =>
               update("search", e.target.value)
             }
-            placeholder="Tìm mã phân tích, mã hoặc tên bệnh nhân"
+            placeholder="Tìm mã phân tích"
           />
         </div>
-
-        <select
-          value={filters.gender}
-          onChange={(e) =>
-            update("gender", e.target.value)
-          }
-        >
-          <option value="">Tất cả giới tính</option>
-          <option value="Nam">Nam</option>
-          <option value="Nữ">Nữ</option>
-          <option value="Khác">Khác</option>
-        </select>
 
         <select
           value={filters.prediction}
@@ -458,7 +439,7 @@ export default function History({ goToPatient }) {
 
         <button
           className="history-v2-secondary"
-          onClick={() => setFilters(initialFilters)}
+          onClick={() => { setFilters(initialFilters); load(); }}
         >
           <RotateCcw size={16} />
           Đặt lại
@@ -473,7 +454,7 @@ export default function History({ goToPatient }) {
         </div>
       )}
 
-      {success && (
+      {success && !detailLoading && !detail && (
         <div
           className="history-v2-success"
           role="status"
@@ -493,11 +474,9 @@ export default function History({ goToPatient }) {
             <tr>
               <th>STT</th>
               <th>Mã phân tích</th>
-              <th>Mã bệnh nhân</th>
-              <th>Bệnh nhân</th>
               <th>Ảnh</th>
               <th>Kết quả</th>
-              <th>Điểm dự đoán</th>
+              <th>Độ tin cậy của mô hình</th>
               <th>Ngày phân tích</th>
               <th>Người thực hiện</th>
               <th>Thao tác</th>
@@ -507,19 +486,17 @@ export default function History({ goToPatient }) {
           <tbody>
             {loading ? (
               <tr>
-                <td colSpan="10" className="history-v2-empty">Đang tải...</td>
+                <td colSpan="8" className="history-v2-empty">Đang tải...</td>
               </tr>
             ) : data.history.length === 0 ? (
               <tr>
-                <td colSpan="10" className="history-v2-empty">Không có dữ liệu phù hợp</td>
+                <td colSpan="8" className="history-v2-empty">Không có dữ liệu phù hợp</td>
               </tr>
             ) : (
               data.history.map((row, index) => (
                 <tr key={row.analysis_id}>
                   <td>{(filters.page - 1) * filters.page_size + index + 1}</td>
                   <td>#{row.analysis_id}</td>
-                  <td>{row.patient_code || "—"}</td>
-                  <td><strong>{row.patient_name || "—"}</strong></td>
                   <td><div className="history-v2-thumb"><ImageIcon size={18} /></div></td>
                   <td>
                     <span className={`history-v2-badge ${row.prediction === "Parasitized" ? "parasitized" : "uninfected"}`}>
@@ -648,6 +625,13 @@ export default function History({ goToPatient }) {
 
                   <button
                     className="history-v2-preview-pdf"
+                    onClick={() => setReviewOpen(true)}
+                  >
+                    Yêu cầu bác sĩ xem xét
+                  </button>
+
+                  <button
+                    className="history-v2-preview-pdf"
                     onClick={() =>
                       handlePreviewPdf(detail.analysis_id)
                     }
@@ -725,32 +709,7 @@ export default function History({ goToPatient }) {
 
                   <div className="history-v2-detail-info">
 
-                    <h3>Thông tin bệnh nhân</h3>
-
-                    <p>
-                      <b>Mã:</b>{" "}
-                      {detail.patient_code || "—"}
-                    </p>
-
-                    <p>
-                      <b>Họ tên:</b>{" "}
-                      {detail.patient_name || "—"}
-                    </p>
-
-                    <p>
-                      <b>Tuổi:</b>{" "}
-                      {detail.patient_age ?? "—"}
-                    </p>
-
-                    <p>
-                      <b>Giới tính:</b>{" "}
-                      {detail.patient_gender || "—"}
-                    </p>
-
-                    <p>
-                      <b>Ngày lấy mẫu:</b>{" "}
-                      {detail.sample_date || "—"}
-                    </p>
+                    <h3>Kết quả phân tích</h3>
 
                     <h3>Kết quả MobileNetV2</h3>
 
@@ -776,7 +735,7 @@ export default function History({ goToPatient }) {
                     </p>
 
                     <p>
-                      <b>Điểm dự đoán:</b>{" "}
+                      <b>Độ tin cậy của mô hình:</b>{" "}
                       {formatPercent(detail.confidence)}
                     </p>
 
@@ -833,22 +792,11 @@ export default function History({ goToPatient }) {
                       {detail.performed_by || "—"}
                     </p>
 
-                    {detail.patient_id && (
-
-                      <button
-                        className="history-v2-secondary"
-                        onClick={() =>
-                          goToPatient?.(detail.patient_id)
-                        }
-                      >
-                        Xem hồ sơ bệnh nhân
-                      </button>
-
-                    )}
-
                   </div>
 
                 </div>
+
+                <AnalysisAssessment assessment={detail.assessment} />
 
                 {/* GRAD-CAM */}
 
@@ -881,6 +829,16 @@ export default function History({ goToPatient }) {
 
         </div>
 
+      )}
+
+      {/* FORM YÊU CẦU XEM XÉT */}
+
+      {reviewOpen && detail?.analysis_id && (
+        <ReviewRequestForm
+          analysisId={detail.analysis_id}
+          onClose={() => setReviewOpen(false)}
+          onCreated={() => setSuccess("Đã gửi yêu cầu xem xét cho bác sĩ.")}
+        />
       )}
 
       {/* XEM TRƯỚC PDF */}

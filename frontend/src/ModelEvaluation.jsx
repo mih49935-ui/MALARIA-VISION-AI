@@ -18,35 +18,47 @@ export default function ModelEvaluation() {
   const [charts, setCharts] = useState({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [revision, setRevision] = useState(0);
 
-  const clearCharts = () => Object.values(charts).forEach((url) => url && URL.revokeObjectURL(url));
-
-  const load = async () => {
-    setLoading(true);
-    setError("");
-    try {
-      const [latest, historyData] = await Promise.all([getLatestModelEvaluation(), getModelEvaluationHistory(20)]);
-      setData(latest);
-      setHistory(historyData.items || []);
-      const keys = ["confusion","roc","pr","metrics","training","distribution"];
-      const entries = await Promise.all(keys.map(async (key) => {
-        try { return [key, await getModelEvaluationChartBlob(key)]; }
-        catch { return [key, ""]; }
-      }));
-      clearCharts();
-      setCharts(Object.fromEntries(entries));
-    } catch (err) {
-      setError(err.message);
-    } finally {
-      setLoading(false);
-    }
-  };
+  const load = () => { setLoading(true); setError(""); setRevision((value) => value + 1); };
 
   useEffect(() => {
-    load();
-    return () => Object.values(charts).forEach((url) => url && URL.revokeObjectURL(url));
-    // eslint-disable-next-line react-hooks-exhaustive-deps
-  }, []);
+    const controller = new AbortController();
+    const { signal } = controller;
+    const urls = [];
+    async function fetchEvaluation() {
+      try {
+        const [latest, historyData] = await Promise.all([
+          getLatestModelEvaluation(signal), getModelEvaluationHistory(20, signal),
+        ]);
+        if (signal.aborted) return;
+        const keys = ["confusion", "roc", "pr", "metrics", "training", "distribution"];
+        const entries = await Promise.all(keys.map(async (key) => {
+          try {
+            const url = await getModelEvaluationChartBlob(key, signal);
+            if (signal.aborted) URL.revokeObjectURL(url);
+            else urls.push(url);
+            return [key, url];
+          } catch {
+            return [key, ""];
+          }
+        }));
+        if (signal.aborted) return;
+        setData(latest);
+        setHistory(historyData.items || []);
+        setCharts(Object.fromEntries(entries));
+      } catch (err) {
+        if (!signal.aborted) setError(err.message);
+      } finally {
+        if (!signal.aborted) setLoading(false);
+      }
+    }
+    fetchEvaluation();
+    return () => {
+      controller.abort();
+      urls.forEach((url) => URL.revokeObjectURL(url));
+    };
+  }, [revision]);
 
   if (loading) return <div className="model-evaluation-loading"><RefreshCw className="spinning" size={22}/> Đang tải đánh giá mô hình...</div>;
   if (error) return <div className="model-evaluation-error">{error}</div>;

@@ -1,16 +1,17 @@
-from datetime import datetime, timezone
+import secrets
 
 from fastapi import APIRouter, HTTPException, Depends, Request
-from fastapi.security import HTTPAuthorizationCredentials
-from login_rate_limit import is_blocked, record_failure, clear_failures
+import pyodbc
+import runtime_environment
+from login_rate_limit import login_failures, login_requests, registration_requests
+from rate_limits import rate_exceeded, request_source
 
 from db import (
     get_user_by_email,
     get_user_by_id,
-    create_user,
+    get_connection,
     update_user_profile,
-    update_user_password,
-    update_user_last_login,
+    get_doctor_profile_by_user_id,
 )
 from schemas import (
     RegisterRequest,
@@ -21,12 +22,18 @@ from schemas import (
 from security import (
     hash_password,
     verify_password,
-    create_access_token,
+    issue_access_token,
+    lock_session_user,
+    session_unavailable,
     get_current_user,
-    revoke_access_token,
-    revoke_access_token_string,
+    revoke_session,
+    revoke_user_sessions,
+    doctor_can_access,
 )
-from audit_service import write_audit_log
+from audit_service import insert_audit_log, write_audit_log
+from notification_service import DOCTOR_REGISTERED, PASSWORD_CHANGED, broadcast_notice, notify_user, record_login_limit
+
+DUMMY_PASSWORD_HASH = hash_password(secrets.token_urlsafe(32))
 
 router = APIRouter(
     prefix="/api/auth",
@@ -37,7 +44,7 @@ router = APIRouter(
 def user_response(user):
     user_id = user.get("UserID") if "UserID" in user else user.get("user_id")
     role = str(user.get("Role") or user.get("role") or "User").strip().lower()
-    role = "Admin" if role == "admin" else "User"
+    role = {"admin":"Admin","doctor":"Doctor","user":"User"}.get(role, "User")
     return {
         "id": str(user_id),
         "UserID": user_id,
@@ -50,8 +57,44 @@ def user_response(user):
     }
 
 
+def doctor_verification_summary(user):
+    role = str(user.get("Role") or user.get("role") or "User").strip().lower()
+    if role != "doctor":
+        return None
+    user_id = int(user.get("UserID") if "UserID" in user else user.get("user_id"))
+    profile = get_doctor_profile_by_user_id(user_id)
+    if not profile:
+        return {
+            "has_profile": False,
+            "verification_status": "UNVERIFIED",
+            "is_verified": False,
+            "is_active": False,
+            "is_demo": False,
+            "can_access_clinical_features": False,
+            "verified_at": None,
+            "verification_note": None,
+        }
+    status_value = str(profile.get("VerificationStatus") or "PENDING").strip().upper()
+    profile_active = bool(profile.get("IsActive", False))
+    account_active = bool(user.get("IsActive", True))
+    is_demo = profile.get("IsDemo") != 0
+    is_verified = status_value == "VERIFIED" and profile_active and account_active and not is_demo
+    return {
+        "has_profile": True,
+        "doctor_id": profile.get("DoctorID"),
+        "verification_status": status_value,
+        "is_verified": is_verified,
+        "is_active": profile_active and account_active,
+        "is_demo": is_demo,
+        "can_access_clinical_features": doctor_can_access(profile, account_active),
+        "verified_at": profile["VerifiedAt"].isoformat() if profile.get("VerifiedAt") else None,
+        "verification_note": profile.get("VerificationNote"),
+    }
+
+
 @router.post("/register")
-def register(data: RegisterRequest):
+def register(data: RegisterRequest, request: Request):
+    registration_requests.require(request_source(request))
     email = str(data.email).strip().lower()
     full_name = data.full_name.strip()
 
@@ -69,74 +112,103 @@ def register(data: RegisterRequest):
         )
 
     try:
-        new_user = create_user(full_name, email, hash_password(data.password))
-    except Exception as exc:
-        if "UQ" in str(exc) or "duplicate" in str(exc).lower():
+        with get_connection() as connection:
+            cursor = connection.cursor()
+            if not cursor.execute("SELECT COL_LENGTH('dbo.Users','Phone')").fetchval():
+                raise HTTPException(503, "Đăng ký chưa sẵn sàng trong môi trường này.")
+            user_id = cursor.execute(
+                "INSERT dbo.Users(FullName,Email,Phone,PasswordHash,Role) OUTPUT INSERTED.UserID VALUES(?,?,?,?,?)",
+                full_name, email, data.phone, hash_password(data.password), data.role,
+            ).fetchval()
+            if data.role == "Doctor":
+                cursor.execute(
+                    "INSERT dbo.DoctorProfiles(UserID,FullName,Specialization,Qualification,Workplace,YearsOfExperience,"
+                    "Biography,VerificationStatus,IsDemo) VALUES(?,?,?,?,?,?,?,'PENDING',?)",
+                    user_id, full_name, data.specialization.strip(), data.qualification.strip(),
+                    data.workplace.strip(), data.years_of_experience, data.biography.strip(), runtime_environment.DEMO_MODE,
+                )
+                broadcast_notice(cursor, DOCTOR_REGISTERED)
+            insert_audit_log(cursor, user_id, "REGISTER", "Authentication", "Tài khoản mới đã đăng ký thành công")
+            token = issue_access_token(cursor, user_id)
+            connection.commit()
+        new_user = get_user_by_id(user_id)
+    except pyodbc.Error as exc:
+        if any("(2601)" in str(part) or "(2627)" in str(part) for part in exc.args):
             raise HTTPException(
                 status_code=400,
                 detail="Email da duoc dang ky"
-            )
-        raise
-
-    token = create_access_token(
-        str(new_user["UserID"])
-    )
-
-    write_audit_log(
-        new_user["UserID"],
-        "REGISTER",
-        "Authentication",
-        "Tài khoản mới đã đăng ký thành công",
-        "Success"
-    )
+            ) from None
+        raise HTTPException(500, "Không thể hoàn tất đăng ký tài khoản.") from None
 
     return {
         "message": "Dang ky thanh cong",
         "access_token": token,
         "token_type": "bearer",
         "user": user_response(new_user),
+        "doctor_verification": doctor_verification_summary(new_user),
     }
 
 
 @router.post("/login")
 def login(data: LoginRequest, request: Request):
     email = str(data.email).strip().lower()
-    source = str(request.client.host if request.client else "unknown")
+    source = request_source(request)
+    login_requests.require(source)
+    key = (email, source)
+    ticket, delay = login_failures.reserve(key)
+    if delay is not None:
+        try:
+            account = get_user_by_email(email)
+        except (pyodbc.Error, RuntimeError):
+            account = None
+        record_login_limit(account["UserID"] if account else None)
+        raise rate_exceeded(delay)
 
-    if is_blocked(email, source):
-        write_audit_log(None, "LOGIN_RATE_LIMITED", "Security", "Vượt giới hạn đăng nhập sai", "Failure")
-        raise HTTPException(status_code=429, detail="Quá nhiều lần đăng nhập thất bại. Vui lòng thử lại sau 15 phút")
+    try:
+        user = get_user_by_email(email)
+        password_valid = verify_password(data.password, user["PasswordHash"] if user else DUMMY_PASSWORD_HASH)
+    except (pyodbc.Error, RuntimeError):
+        login_failures.refund(key, ticket)
+        raise session_unavailable() from None
 
-    user = get_user_by_email(email)
-
-    if not user or not verify_password(data.password, user.get("PasswordHash", "")):
-        record_failure(email, source)
-        write_audit_log(None, "LOGIN_FAILED", "Authentication", "Đăng nhập thất bại do thông tin không hợp lệ", "Failure")
+    if not user or not password_valid or not user["IsActive"]:
+        write_audit_log(None, "LOGIN_FAILED", "Authentication", "Dang nhap that bai", "Failure")
         raise HTTPException(status_code=401, detail="Email hoac mat khau khong dung")
 
-    if not bool(user.get("IsActive", True)):
-        record_failure(email, source)
-        write_audit_log(user["UserID"], "LOGIN_FAILED", "Authentication", "Tài khoản bị khóa không thể đăng nhập", "Failure")
-        raise HTTPException(status_code=403, detail="Tai khoan da bi khoa")
-
-    clear_failures(email, source)
-    token = create_access_token(str(user["UserID"]))
-    update_user_last_login(user["UserID"])
-    user = get_user_by_id(user["UserID"])
-    write_audit_log(user["UserID"], "LOGIN", "Authentication", "Đăng nhập thành công", "Success")
+    login_failures.refund(key, ticket)
+    try:
+        with get_connection() as connection:
+            cursor = connection.cursor()
+            account = lock_session_user(cursor, user["UserID"])
+            if not account or account["PasswordHash"] != user["PasswordHash"]:
+                raise HTTPException(401, "Email hoac mat khau khong dung")
+            if not account["IsActive"]:
+                raise HTTPException(401, "Email hoac mat khau khong dung")
+            token = issue_access_token(cursor, account["UserID"])
+            cursor.execute(
+                "UPDATE dbo.Users SET LastLoginAt=SYSUTCDATETIME(), UpdatedAt=SYSUTCDATETIME() WHERE UserID=?",
+                account["UserID"],
+            )
+            insert_audit_log(cursor, account["UserID"], "LOGIN", "Authentication", "Đăng nhập thành công")
+            connection.commit()
+            user = account
+    except (pyodbc.Error, RuntimeError):
+        raise session_unavailable() from None
 
     return {
         "message": "Dang nhap thanh cong",
         "access_token": token,
         "token_type": "bearer",
         "user": user_response(user),
+        "doctor_verification": doctor_verification_summary(user),
     }
 
 
 @router.get("/me")
 def get_me(current_user=Depends(get_current_user)):
     return {
-        "user": user_response(current_user)
+        "user": user_response(current_user),
+        "doctor_verification": doctor_verification_summary(current_user),
     }
 
 
@@ -180,23 +252,36 @@ def change_password(
         )
 
     new_password_hash = hash_password(data.new_password)
-    update_user_password(current_user["UserID"], new_password_hash)
+    user_id = current_user["UserID"]
+    try:
+        with get_connection() as conn:
+            cursor = conn.cursor()
+            cursor.execute(
+                "UPDATE dbo.Users SET PasswordHash=?,UpdatedAt=SYSUTCDATETIME() "
+                "WHERE UserID=? AND IsActive=1 AND PasswordHash COLLATE Latin1_General_100_BIN2 = ?",
+                new_password_hash, user_id, password_hash,
+            )
+            if cursor.rowcount != 1:
+                raise HTTPException(409, "Thông tin tài khoản đã thay đổi. Vui lòng thử lại.")
+            revoke_user_sessions(cursor, user_id)
+            notify_user(cursor, user_id, PASSWORD_CHANGED)
+            insert_audit_log(cursor, user_id, "CHANGE_CREDENTIAL", "Security", "Người dùng đã đổi thông tin đăng nhập.")
+            conn.commit()
+    except pyodbc.Error:
+        raise HTTPException(500, "Không thể hoàn tất thay đổi mật khẩu.") from None
 
-    updated_user = get_user_by_id(current_user["UserID"])
-    updated_hash = updated_user.get("PasswordHash", "") if updated_user else ""
-    if not updated_user or not verify_password(data.new_password, updated_hash):
-        raise HTTPException(
-            status_code=500,
-            detail="Mat khau da cap nhat nhung khong the xac thuc lai",
-        )
-
-    return {"message": "Doi mat khau thanh cong"}
+    return {"message": "Doi mat khau thanh cong", "requires_sign_in": True}
 
 
 @router.post("/logout")
-def logout(request: Request, current_user=Depends(get_current_user)):
-    authorization = request.headers.get("authorization", "")
-    token = authorization[7:].strip() if authorization.lower().startswith("bearer ") else None
-    revoke_access_token_string(token)
-    write_audit_log(current_user["UserID"], "LOGOUT", "Authentication", "Người dùng đã đăng xuất", "Success")
+def logout(current_user=Depends(get_current_user)):
+    user_id = current_user["UserID"]
+    try:
+        with get_connection() as connection:
+            cursor = connection.cursor()
+            if revoke_session(cursor, user_id, current_user["SessionTokenID"]):
+                insert_audit_log(cursor, user_id, "LOGOUT", "Authentication", "Người dùng đã đăng xuất")
+            connection.commit()
+    except (pyodbc.Error, RuntimeError):
+        raise session_unavailable() from None
     return {"message": "Dang xuat thanh cong"}

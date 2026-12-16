@@ -1,7 +1,22 @@
 # Environment and secret configuration
+/.demo/
 .env
 .env.*
-!.env.example
+!/backend/.env.example
+*.dpapi
+*.env
+.envrc
+.npmrc
+.pypirc
+**/.aws/
+**/.ssh/
+**/secrets/
+**/credentials.json
+**/service-account*.json
+**/service_account*.json
+**/client_secret*.json
+**/id_rsa
+**/id_ed25519
 backend/.env
 **/.env
 
@@ -33,13 +48,36 @@ frontend/playwright-report/
 ~$*
 
 # Database backups and patient uploads
-backups/*.bak
+/backups/
+/source_review_backups/
+/.doctor-test-*/
+*.trn
+*.ndf
+*.sqlite
+*.sqlite3
 **/*.bak
 *.bak
 *.mdf
 *.ldf
+*.bacpac
+*.dacpac
+*.dump
+*.dmp
 backend/uploads/
 **/uploads/
+
+# Private keys, local archives and model binaries
+*.key
+*.pem
+*.pfx
+*.p12
+*.zip
+*.7z
+*.tar.gz
+*.keras
+*.h5
+*.hdf5
+*.tflite
 
 # AI datasets and extracted caches
 ai_training/tfds_data/
@@ -47,6 +85,7 @@ ai_training/tfds_data/
 **/.cache/
 
 # Screenshots and local test artifacts
+/artifacts/
 frontend/step*-*.png
 frontend/screenshots/
 
@@ -57,13 +96,11 @@ frontend/screenshots/
 # Internal migration/test helper scripts (workspace-only)
 backend/_*.py
 
-# Extra trial checkpoints; keep only the production checkpoint
-ai_training/outputs/*.keras
-
-# MobileNetV2 checkpoint rights and training artifacts
-ai_training/models/*.keras
-ai_training/outputs/*.keras
+# Dataset-derived images with unverified redistribution rights
 ai_training/outputs/malaria_sample_grid.png
+ai_training/outputs/*.png
+/ai_training/outputs/model_evaluation_charts/
+/ai_training/models/
 
 # Local scratch file
 /test.txt

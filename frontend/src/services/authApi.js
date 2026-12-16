@@ -1,10 +1,11 @@
-const API_URL = "http://127.0.0.1:8000";
+import { apiFetch } from "./apiFetch.js";
+import { API_BASE as API_URL } from "../roleUtils.js";
 
 async function requestAuth(endpoint, payload) {
   let response;
 
   try {
-    response = await fetch(
+    response = await apiFetch(
       `${API_URL}/api/auth/${endpoint}`,
       {
         method: "POST",
@@ -52,7 +53,7 @@ export const registerApi = (fullName, email, password) =>
   });
 
 export const changePasswordApi = (token, currentPassword, newPassword, confirmPassword) => {
-  return fetch(`${API_URL}/api/auth/change-password`, {
+  return apiFetch(`${API_URL}/api/auth/change-password`, {
     method: "PUT",
     headers: {
       "Content-Type": "application/json",

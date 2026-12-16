@@ -1,4 +1,4 @@
-from datetime import date, datetime, timezone
+from datetime import date, datetime
 from decimal import Decimal
 from io import BytesIO
 
@@ -137,11 +137,11 @@ def create_history_excel(records, exported_by, filters):
     # SHEET 2: LỊCH SỬ PHÂN TÍCH
     # =============================================================
     history = wb.create_sheet("Lịch sử phân tích")
-    set_sheet_title(history, "MALARIA VISION AI", "Dữ liệu lịch sử phân tích theo bộ lọc đang áp dụng", 15)
+    first_prediction_column = 3
+    set_sheet_title(history, "MALARIA VISION AI", "Dữ liệu lịch sử phân tích theo bộ lọc đang áp dụng", 10)
 
     headers = [
-        "STT", "Mã phân tích", "Mã bệnh nhân", "Họ tên bệnh nhân", "Tuổi", "Giới tính",
-        "Ngày lấy mẫu", "Kết quả dự đoán AI", "Điểm dự đoán", "Điểm Parasitized",
+        "STT", "Mã phân tích", "Kết quả dự đoán AI", "Độ tin cậy của mô hình", "Điểm Parasitized",
         "Điểm Uninfected", "Mô hình AI", "Phiên bản mô hình", "Ngày giờ phân tích", "Người thực hiện",
     ]
     history.append([])
@@ -150,16 +150,10 @@ def create_history_excel(records, exported_by, filters):
 
     for index, record in enumerate(records, start=1):
         analyzed_at = record.get("AnalyzedAt")
-        sample_date = record.get("SampleDate")
 
         values = [
             index,
             record.get("AnalysisID"),
-            record.get("PatientCode"),
-            record.get("PatientName"),
-            record.get("PatientAge"),
-            record.get("PatientGender"),
-            sample_date,
             record.get("Prediction"),
             record.get("Confidence"),
             record.get("ParasitizedProbability"),
@@ -179,22 +173,21 @@ def create_history_excel(records, exported_by, filters):
 
         prediction = record.get("Prediction")
         if prediction == "Parasitized":
-            history.cell(row_number, 8).fill = PatternFill("solid", fgColor=LIGHT_RED)
-            history.cell(row_number, 8).font = Font(color="B94B4E", bold=True)
+            history.cell(row_number, first_prediction_column).fill = PatternFill("solid", fgColor=LIGHT_RED)
+            history.cell(row_number, first_prediction_column).font = Font(color="B94B4E", bold=True)
         elif prediction == "Uninfected":
-            history.cell(row_number, 8).fill = PatternFill("solid", fgColor="DFF4F2")
-            history.cell(row_number, 8).font = Font(color=TEAL_DARK, bold=True)
+            history.cell(row_number, first_prediction_column).fill = PatternFill("solid", fgColor="DFF4F2")
+            history.cell(row_number, first_prediction_column).font = Font(color=TEAL_DARK, bold=True)
 
     history.freeze_panes = "A5"
-    history.auto_filter.ref = f"A4:O{history.max_row}"
+    history.auto_filter.ref = f"A4:{get_column_letter(history.max_column)}{history.max_row}"
 
     for row_number in range(5, history.max_row + 1):
-        for column_number in (9, 10, 11):
+        for column_number in range(first_prediction_column + 1, first_prediction_column + 4):
             history.cell(row_number, column_number).number_format = "0.00%"
-        history.cell(row_number, 7).number_format = "dd/mm/yyyy"
-        history.cell(row_number, 14).number_format = "dd/mm/yyyy hh:mm:ss"
+        history.cell(row_number, first_prediction_column + 6).number_format = "dd/mm/yyyy hh:mm:ss"
 
-    widths = [8, 14, 16, 24, 8, 12, 16, 22, 16, 18, 16, 18, 18, 22, 22]
+    widths = [8, 14, 22, 16, 18, 16, 18, 18, 22, 22]
     for index, width in enumerate(widths, start=1):
         history.column_dimensions[get_column_letter(index)].width = width
 
@@ -205,7 +198,6 @@ def create_history_excel(records, exported_by, filters):
     export_time = datetime.now().replace(tzinfo=None)
     filter_lines = {
         "Tìm kiếm": filters.get("search") or "Tất cả",
-        "Giới tính": filters.get("gender") or "Tất cả",
         "Kết quả dự đoán": filters.get("prediction") or "Tất cả",
         "Ngày bắt đầu": filters.get("date_from") or "Không áp dụng",
         "Ngày kết thúc": filters.get("date_to") or "Không áp dụng",
@@ -277,12 +269,11 @@ def create_statistics_excel(statistics, exported_by, filters):
         ("Người xuất báo cáo", safe_excel_text(exported_by)),
         ("Thời gian xuất", datetime.now().replace(tzinfo=None)),
         ("Tổng số lượt phân tích", int(statistics.get("total_analyses") or 0)),
-        ("Tổng số bệnh nhân được phân tích", int(statistics.get("total_patients") or 0)),
         ("Số lượt dự đoán Parasitized", int(statistics.get("parasitized") or 0)),
         ("Số lượt dự đoán Uninfected", int(statistics.get("uninfected") or 0)),
         ("Tỷ lệ Parasitized", float(statistics.get("parasitized_rate") or 0) / 100.0),
         ("Tỷ lệ Uninfected", float(statistics.get("uninfected_rate") or 0) / 100.0),
-        ("Điểm dự đoán trung bình", None if average is None else float(average) / 100.0),
+        ("Độ tin cậy trung bình của mô hình", None if average is None else float(average) / 100.0),
     ]
     for values in overview_rows:
         overview.append(list(values))
@@ -294,8 +285,7 @@ def create_statistics_excel(statistics, exported_by, filters):
         row[0].fill = PatternFill("solid", fgColor=LIGHT_GRAY)
         row[0].font = Font(bold=True, color=TEXT_DARK)
 
-    # Overview rows: 14,15,16 correspond to three percentage fields in the list below.
-    for row_number in (14, 15, 16):
+    for row_number in range(overview.max_row - 2, overview.max_row + 1):
         overview.cell(row_number, 2).number_format = "0.00%" if overview.cell(row_number, 2).value is not None else "General"
     overview.freeze_panes = "A5"
     overview.column_dimensions["A"].width = 34
@@ -329,32 +319,6 @@ def create_statistics_excel(statistics, exported_by, filters):
     time_sheet.auto_filter.ref = f"A4:E{time_sheet.max_row}"
     for index, width in enumerate([24, 22, 16, 16, 26], start=1):
         time_sheet.column_dimensions[get_column_letter(index)].width = width
-
-    def add_distribution_sheet(name, title, rows):
-        ws = wb.create_sheet(name)
-        set_sheet_title(ws, "MALARIA VISION AI", title, 4)
-        ws.append([])
-        ws.append([name, "Số lượt phân tích", "Parasitized", "Uninfected"])
-        style_header(ws[4])
-        for row in rows or []:
-            ws.append([
-                safe_excel_text(row.get("group", "Không rõ")),
-                int(row.get("count") or 0),
-                int(row.get("parasitized") or 0),
-                int(row.get("uninfected") or 0),
-            ])
-        for row in ws.iter_rows(min_row=5, max_row=ws.max_row, min_col=1, max_col=4):
-            for cell in row:
-                cell.border = thin_border
-                cell.alignment = Alignment(vertical="center")
-        ws.freeze_panes = "A5"
-        ws.auto_filter.ref = f"A4:D{ws.max_row}"
-        ws.column_dimensions["A"].width = 22
-        for column in ("B", "C", "D"):
-            ws.column_dimensions[column].width = 20
-
-    add_distribution_sheet("Theo giới tính", "Phân bố kết quả theo giới tính", statistics.get("by_gender") or [])
-    add_distribution_sheet("Theo nhóm tuổi", "Phân bố kết quả theo nhóm tuổi", statistics.get("by_age_group") or [])
 
     charts = wb.create_sheet("Biểu đồ")
     set_sheet_title(charts, "MALARIA VISION AI", "Biểu đồ thống kê nâng cao", 12)

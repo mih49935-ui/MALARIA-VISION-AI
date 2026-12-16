@@ -167,41 +167,6 @@ export default function StatisticsCharts({ statistics, timeMode }) {
         ) : <div className="statistics-chart-empty">Không có dữ liệu so sánh theo {timeLabel}.</div>}
       </ChartCard>
 
-      <ChartCard title="Thống kê theo giới tính" subtitle="Số lượt phân tích theo giới tính">
-        {statistics?.by_gender?.length ? (
-          <div className="statistics-rechart-box">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={statistics.by_gender} margin={{ top: 12, right: 8, left: -16, bottom: 4 }}>
-                <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                <XAxis dataKey="group" tickLine={false} axisLine={false} />
-                <YAxis allowDecimals={false} tickLine={false} axisLine={false} />
-                <Tooltip content={<ChartTooltip />} />
-                <Legend />
-                <Bar name="Parasitized" dataKey="parasitized" stackId="gender" fill={PARASITIZED} maxBarSize={42} />
-                <Bar name="Uninfected" dataKey="uninfected" stackId="gender" fill={UNINFECTED} maxBarSize={42} />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        ) : <div className="statistics-chart-empty">Không có dữ liệu giới tính.</div>}
-      </ChartCard>
-
-      <ChartCard title="Thống kê theo nhóm tuổi" subtitle="Số lượt phân tích theo nhóm tuổi">
-        {statistics?.by_age_group?.length ? (
-          <div className="statistics-rechart-box">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={statistics.by_age_group} margin={{ top: 12, right: 8, left: -16, bottom: 4 }}>
-                <CartesianGrid strokeDasharray="3 3" vertical={false} />
-                <XAxis dataKey="group" tickLine={false} axisLine={false} />
-                <YAxis allowDecimals={false} tickLine={false} axisLine={false} />
-                <Tooltip content={<ChartTooltip />} />
-                <Legend />
-                <Bar name="Parasitized" dataKey="parasitized" stackId="age" fill={PARASITIZED} maxBarSize={42} />
-                <Bar name="Uninfected" dataKey="uninfected" stackId="age" fill={UNINFECTED} maxBarSize={42} />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        ) : <div className="statistics-chart-empty">Không có dữ liệu nhóm tuổi.</div>}
-      </ChartCard>
     </div>
   );
 }

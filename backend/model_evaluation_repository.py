@@ -1,7 +1,7 @@
 import json
 from pathlib import Path
 
-from db import get_connection, get_mobilenetv2_model_id
+from db import CHECKPOINT_PATH, get_connection, get_mobilenetv2_model_id
 
 PROJECT_DIR = Path(__file__).resolve().parent.parent
 REPORT_PATH = PROJECT_DIR / "ai_training" / "outputs" / "mobilenetv2_deep_evaluation.json"
@@ -11,6 +11,23 @@ def load_evaluation_report():
     if not REPORT_PATH.is_file():
         return None
     return json.loads(REPORT_PATH.read_text(encoding="utf-8"))
+
+
+def find_evaluation_metadata(report: dict):
+    # Match the registration key without triggering lazy model registration.
+    with get_connection() as connection:
+        cursor = connection.cursor()
+        cursor.execute(
+            "SELECT TOP (1) e.EvaluationID,e.EvaluatedAt FROM dbo.ModelEvaluations e "
+            "JOIN dbo.AIModels m ON m.ModelID=e.ModelID "
+            "WHERE m.ModelName=? AND m.Version=? AND m.ModelPath=? "
+            "AND e.DatasetName=? AND e.TestSamples=? AND e.Accuracy=? AND e.RocAuc=? "
+            "ORDER BY e.EvaluatedAt DESC,e.EvaluationID DESC",
+            ("MobileNetV2", "1.0", str(CHECKPOINT_PATH), report["dataset_name"],
+             report["test_samples"], report["accuracy"], report["roc_auc"]),
+        )
+        row = cursor.fetchone()
+    return {"evaluation_id": row[0] if row else None, "evaluated_at": row[1] if row else None}
 
 
 def insert_evaluation(report: dict):
@@ -28,7 +45,7 @@ def insert_evaluation(report: dict):
     with get_connection() as connection:
         cursor = connection.cursor()
         cursor.execute(
-            "SELECT EvaluationID FROM dbo.ModelEvaluations "
+            "SELECT EvaluationID FROM dbo.ModelEvaluations WITH (UPDLOCK,HOLDLOCK) "
             "WHERE ModelID=? AND DatasetName=? AND TestSamples=? "
             "AND Accuracy=? AND RocAuc=?",
             (model_id, report["dataset_name"], report["test_samples"], report["accuracy"], report["roc_auc"]),

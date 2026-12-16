@@ -1,7 +1,7 @@
 from db import get_connection
 
 
-def write_audit_log(user_id, action, module, description=None, status="Success"):
+def insert_audit_log(cursor, user_id, action, module, description=None, status="Success"):
     safe_description = str(description or "")
     if len(safe_description) > 500:
         safe_description = safe_description[:497] + "..."
@@ -9,13 +9,16 @@ def write_audit_log(user_id, action, module, description=None, status="Success")
     sensitive = ("passwordhash", "password", "authorization", "bearer", "jwt", "api_key", "apikey", "gemini_api_key")
     if any(token in lower for token in sensitive):
         safe_description = "Sự kiện hệ thống đã được ghi nhận; dữ liệu nhạy cảm đã được loại bỏ."
+    cursor.execute(
+        "INSERT INTO dbo.AuditLogs (UserID,Action,Module,Description,Status,CreatedAt) VALUES (?,?,?,?,?,SYSUTCDATETIME())",
+        (int(user_id) if user_id is not None else None, str(action)[:100], str(module)[:100], safe_description, str(status)[:20]),
+    )
+
+
+def write_audit_log(user_id, action, module, description=None, status="Success"):
     try:
         with get_connection() as connection:
-            cursor = connection.cursor()
-            cursor.execute(
-                "INSERT INTO dbo.AuditLogs (UserID,Action,Module,Description,Status,CreatedAt) VALUES (?,?,?,?,?,SYSUTCDATETIME())",
-                (int(user_id) if user_id is not None else None, str(action)[:100], str(module)[:100], safe_description, str(status)[:20]),
-            )
+            insert_audit_log(connection.cursor(), user_id, action, module, description, status)
             connection.commit()
             return True
     except Exception:

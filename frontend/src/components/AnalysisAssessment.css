@@ -1,0 +1,23 @@
+.analysis-assessment {
+  min-width: 0;
+  margin-block: 12px;
+  padding-block: 12px;
+  border-block: 1px solid var(--border, currentColor);
+  overflow-wrap: anywhere;
+}
+
+.analysis-assessment :is(h2, h3, h4, p) {
+  margin: 0 0 6px;
+  color: inherit;
+  line-height: 1.5;
+}
+
+.analysis-assessment p:last-child {
+  margin-bottom: 0;
+}
+
+@media print {
+  .analysis-assessment {
+    break-inside: avoid;
+  }
+}

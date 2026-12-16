@@ -1,4 +1,5 @@
-const API = "http://127.0.0.1:8000";
+import { apiFetch } from "./apiFetch.js";
+import { API_BASE as API } from "../roleUtils.js";
 
 export async function getAdvancedStatistics({ range = "all", dateFrom = "", dateTo = "" } = {}) {
   const token = localStorage.getItem("malaria_ai_token");
@@ -12,7 +13,7 @@ export async function getAdvancedStatistics({ range = "all", dateFrom = "", date
   if (dateFrom) query.set("date_from", dateFrom);
   if (dateTo) query.set("date_to", dateTo);
 
-  const response = await fetch(`${API}/api/statistics/advanced?${query}`, {
+  const response = await apiFetch(`${API}/api/statistics/advanced?${query}`, {
     headers: {
       Authorization: `Bearer ${token}`,
       Accept: "application/json",
@@ -46,7 +47,7 @@ export async function downloadStatisticsReport(format = "pdf", { range = "all", 
   if (dateFrom) query.set("date_from", dateFrom);
   if (dateTo) query.set("date_to", dateTo);
 
-  const response = await fetch(`${API}/api/reports/statistics/${format === "excel" ? "excel" : "pdf"}?${query}`, {
+  const response = await apiFetch(`${API}/api/reports/statistics/${format === "excel" ? "excel" : "pdf"}?${query}`, {
     headers: { Authorization: `Bearer ${token}`, Accept: format === "excel" ? "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" : "application/pdf" },
     cache: "no-store",
   });

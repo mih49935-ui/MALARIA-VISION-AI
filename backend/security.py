@@ -1,34 +1,35 @@
 import os
-from pathlib import Path
+import re
 from datetime import datetime, timedelta, timezone
 import uuid
 
 import jwt
-from dotenv import load_dotenv
+import pyodbc
 from pwdlib import PasswordHash
 from fastapi import HTTPException, Depends, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from jwt.exceptions import InvalidTokenError
 
-from db import get_user_by_id
-
-load_dotenv(Path(__file__).resolve().with_name(".env"))
+from db import HOSTED, get_connection, get_doctor_profile_by_user_id, row_to_dict
+import runtime_environment
 
 SECRET_KEY = os.getenv("JWT_SECRET_KEY")
 
-if not SECRET_KEY or len(SECRET_KEY) < 32:
+if not SECRET_KEY or len(SECRET_KEY.strip()) < 32 or (HOSTED and len(set(SECRET_KEY)) < 12):
     raise RuntimeError(
         "JWT_SECRET_KEY phai co it nhat 32 ky tu"
     )
 
 ALGORITHM = "HS256"
-TOKEN_EXPIRE_MINUTES = 60 * 24
+TOKEN_EXPIRE_MINUTES = 60 if HOSTED else 60 * 24
 
 password_hash = PasswordHash.recommended()
 bearer_scheme = HTTPBearer(auto_error=False)
 
-_revoked_jtis = set()
-
+JWT_ISSUER = "malaria-vision-ai:demo" if runtime_environment.DEMO_MODE else (
+    "malaria-vision-ai:production" if HOSTED else "malaria-vision-ai:main"
+)
+JWT_AUDIENCE = f"{JWT_ISSUER}:api"
 
 def hash_password(password: str):
     return password_hash.hash(password)
@@ -41,71 +42,124 @@ def verify_password(password: str, hashed: str):
         return False
 
 
+def session_unavailable():
+    return HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail="Khong the xac thuc phien dang nhap qua SQL Server",
+    )
+
+
+def invalid_session():
+    return HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Phien dang nhap khong hop le")
+
+
+def lock_session_user(cursor, user_id: int):
+    row = cursor.execute(
+        "SELECT UserID, FullName, Email, PasswordHash, Role, IsActive "
+        "FROM dbo.Users WITH (UPDLOCK,HOLDLOCK) WHERE UserID=?",
+        user_id,
+    ).fetchone()
+    return row_to_dict(cursor, row)
+
+
+def issue_access_token(cursor, user_id: int):
+    """Insert into the caller's transaction while the account row is locked or newly created."""
+    issued = datetime.now(timezone.utc).replace(microsecond=0)
+    expires = issued + timedelta(minutes=TOKEN_EXPIRE_MINUTES)
+    token_id = str(uuid.uuid4())
+    token = jwt.encode(
+        {"sub": str(user_id), "exp": expires, "iat": issued, "jti": token_id,
+         "iss": JWT_ISSUER, "aud": JWT_AUDIENCE},
+        SECRET_KEY, algorithm=ALGORITHM,
+    )
+    cursor.execute(
+        "INSERT dbo.AuthSessions(TokenID,UserID,IssuedAt,ExpiresAt) VALUES (?,?,?,?)",
+        token_id, user_id, issued.replace(tzinfo=None), expires.replace(tzinfo=None),
+    )
+    return token
+
+
 def create_access_token(user_id: str):
-    expire = datetime.now(timezone.utc) + timedelta(
-        minutes=TOKEN_EXPIRE_MINUTES
-    )
-
-    jti = str(uuid.uuid4())
-
-    payload = {
-        "sub": str(user_id),
-        "exp": expire,
-        "jti": jti,
-        "iat": datetime.now(timezone.utc),
-    }
-
-    return jwt.encode(
-        payload,
-        SECRET_KEY,
-        algorithm=ALGORITHM
-    )
-
-
-def get_current_user(
-    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme)
-):
-    if credentials is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Phien dang nhap khong hop le",
-        )
-
-    token = credentials.credentials
-
+    """Issue a persisted session for fixtures and callers outside a login transaction."""
     try:
-        payload = jwt.decode(
-            token,
-            SECRET_KEY,
-            algorithms=[ALGORITHM]
-        )
+        with get_connection() as connection:
+            cursor = connection.cursor()
+            user = lock_session_user(cursor, int(user_id))
+            if not user or not user["IsActive"]:
+                raise invalid_session()
+            token = issue_access_token(cursor, user["UserID"])
+            connection.commit()
+    except (pyodbc.Error, RuntimeError):
+        raise session_unavailable() from None
+    return token
 
-        user_id = payload.get("sub")
-        jti = payload.get("jti")
 
-        if not user_id:
-            raise ValueError("Token khong hop le")
+def decode_access_token(token: str):
+    payload = jwt.decode(
+        token, SECRET_KEY, algorithms=[ALGORITHM], issuer=JWT_ISSUER, audience=JWT_AUDIENCE,
+        options={"require": ["sub", "jti", "iat", "exp", "iss", "aud"], "strict_aud": True},
+    )
+    subject, token_id = payload["sub"], payload["jti"]
+    if not isinstance(subject, str) or not re.fullmatch(r"[1-9][0-9]{0,9}", subject):
+        raise ValueError("Invalid session subject")
+    if int(subject) > 2147483647:
+        raise ValueError("Invalid session subject")
+    if not isinstance(token_id, str) or len(token_id) != 36:
+        raise ValueError("Invalid session identifier")
+    identifier = uuid.UUID(token_id)
+    if identifier.version != 4 or str(identifier) != token_id:
+        raise ValueError("Invalid session identifier")
+    issued, expires = payload["iat"], payload["exp"]
+    if type(issued) is not int or type(expires) is not int or not 0 < expires - issued <= TOKEN_EXPIRE_MINUTES * 60:
+        raise ValueError("Invalid session lifetime")
+    return payload
 
-        try:
-            user_id = int(user_id)
-        except (TypeError, ValueError):
-            raise ValueError("Token khong hop le")
 
-        if jti in _revoked_jtis:
-            raise ValueError("Token da bi thu hoi")
+def get_user_by_session(user_id: int, token_id: str, issued: int, expires: int):
+    with get_connection() as connection:
+        cursor = connection.cursor()
+        row = cursor.execute(
+            "SELECT u.UserID,u.FullName,u.Email,u.PasswordHash,u.Role,u.IsActive,u.CreatedAt,"
+            "COALESCE(u.UpdatedAt,u.CreatedAt) AS UpdatedAt,u.LastLoginAt,s.TokenID AS SessionTokenID "
+            "FROM dbo.AuthSessions s JOIN dbo.Users u ON u.UserID=s.UserID "
+            "WHERE s.TokenID=? AND s.UserID=? AND s.IssuedAt=? AND s.ExpiresAt=? "
+            "AND s.RevokedAt IS NULL AND s.ExpiresAt>SYSUTCDATETIME() AND u.IsActive=1",
+            token_id, user_id, datetime.fromtimestamp(issued, timezone.utc).replace(tzinfo=None),
+            datetime.fromtimestamp(expires, timezone.utc).replace(tzinfo=None),
+        ).fetchone()
+        return row_to_dict(cursor, row)
 
-        user = get_user_by_id(user_id)
 
-        if not user or not bool(user.get("IsActive", True)):
-            raise ValueError("Tai khoan khong hop le")
+def get_current_user(credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme)):
+    if credentials is None:
+        raise invalid_session()
+    try:
+        claims = decode_access_token(credentials.credentials)
+        user = get_user_by_session(int(claims["sub"]), claims["jti"], claims["iat"], claims["exp"])
+    except (InvalidTokenError, ValueError, TypeError, OverflowError):
+        raise invalid_session() from None
+    except (pyodbc.Error, RuntimeError):
+        raise session_unavailable() from None
+    if not user:
+        raise invalid_session()
+    return user
 
-        return user
 
-    except (InvalidTokenError, ValueError):
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Phien dang nhap khong hop le",
-        )
+def revoke_session(cursor, user_id: int, token_id: str):
+    cursor.execute(
+        "UPDATE dbo.AuthSessions SET RevokedAt=SYSUTCDATETIME() "
+        "WHERE TokenID=? AND UserID=? AND RevokedAt IS NULL",
+        token_id, user_id,
+    )
+    return cursor.rowcount == 1
+
+
+def revoke_user_sessions(cursor, user_id: int):
+    cursor.execute(
+        "UPDATE dbo.AuthSessions SET RevokedAt=SYSUTCDATETIME() "
+        "WHERE UserID=? AND RevokedAt IS NULL AND ExpiresAt>SYSUTCDATETIME()",
+        user_id,
+    )
 
 
 def require_admin(current_user=Depends(get_current_user)):
@@ -118,29 +172,80 @@ def require_admin(current_user=Depends(get_current_user)):
     return current_user
 
 
-def logout(jti: str):
-    _revoked_jtis.add(jti)
+def require_roles(*allowed_roles):
+    allowed = {str(role).strip().lower() for role in allowed_roles}
+
+    def dependency(current_user=Depends(get_current_user)):
+        role = str(current_user.get("Role") or "").strip().lower()
+        if role not in allowed:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Tai khoan khong co quyen truy cap",
+            )
+        return current_user
+
+    return dependency
 
 
-def revoke_access_token(credentials: HTTPAuthorizationCredentials | None):
-    if credentials is None:
-        return
-    try:
-        payload = jwt.decode(credentials.credentials, SECRET_KEY, algorithms=[ALGORITHM])
-        jti = payload.get("jti")
-        if jti:
-            _revoked_jtis.add(str(jti))
-    except Exception:
-        pass
+def require_doctor(current_user=Depends(get_current_user)):
+    role = str(current_user.get("Role") or "").strip().lower()
+    if role != "doctor":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Chi tai khoan Doctor duoc truy cap",
+        )
+    return current_user
 
 
-def revoke_access_token_string(token: str | None):
-    if not token:
-        return
-    try:
-        payload = jwt.decode(token, SECRET_KEY, algorithms=[ALGORITHM])
-        jti = payload.get("jti")
-        if jti:
-            _revoked_jtis.add(str(jti))
-    except Exception:
-        pass
+def require_doctor_or_user(current_user=Depends(get_current_user)):
+    role = str(current_user.get("Role") or "").strip().lower()
+    if role not in {"doctor", "user"}:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Chi tai khoan Doctor hoac User duoc truy cap",
+        )
+    return current_user
+
+
+def require_user(current_user=Depends(get_current_user)):
+    role = str(current_user.get("Role") or "").strip().lower()
+    if role != "user":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Chi tai khoan User duoc truy cap",
+        )
+    return current_user
+
+
+def require_user_or_admin(current_user=Depends(get_current_user)):
+    role = str(current_user.get("Role") or "").strip().lower()
+    if role not in {"user", "admin"}:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Tai khoan Doctor khong co quyen truy cap khu vuc nguoi dung",
+        )
+    return current_user
+
+
+def doctor_can_access(profile, account_active=True):
+    return bool(
+        profile and account_active and profile.get("IsActive")
+        and str(profile.get("VerificationStatus") or "").strip().upper() == "VERIFIED"
+        and (
+            profile.get("IsDemo") == 0
+            or (profile.get("IsDemo") == 1 and runtime_environment.DEMO_MODE
+                and runtime_environment.DEMO_CLINICAL_ACCESS)
+        )
+    )
+
+
+def require_verified_doctor(current_user=Depends(require_doctor)):
+    profile = get_doctor_profile_by_user_id(int(current_user["UserID"]))
+    if not doctor_can_access(profile):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Tài khoản bác sĩ chưa được xác minh cho phép sử dụng dữ liệu thật hoặc chỉ là tài khoản demo",
+        )
+    enriched = dict(current_user)
+    enriched["doctor_profile"] = profile
+    return enriched
