@@ -89,7 +89,7 @@ Checkpoint được phép phân phối phải được đặt tại:
 ai_training/models/malaria_mobilenetv2.keras
 ```
 
-Repository không chứa checkpoint mặc định trong bước public-readiness này. Nhận checkpoint đã được cấp phép từ chủ dự án hoặc kênh phát hành riêng và xác nhận checksum trước khi chạy backend. Giữ nguyên tên file và thư mục, không huấn luyện lại nếu chỉ chạy ứng dụng.
+Gói mã nguồn source-only không kèm checkpoint. Nhận checkpoint đã được cấp phép từ chủ dự án hoặc kênh phát hành riêng và xác nhận checksum trước khi chạy backend. Giữ nguyên tên file và thư mục, không huấn luyện lại nếu chỉ chạy ứng dụng.
 
 Quyền phân phối checkpoint tham chiếu hiện chưa xác minh. Không coi file local hoặc checksum là quyền cấp phát; nếu chưa có checkpoint được cấp phép, có thể kiểm tra đăng nhập/điều hướng nhưng tính năng MobileNetV2 và Grad-CAM vẫn **BLOCKED**. Không copy checkpoint vào Git, ZIP hoặc image cloud khi chưa có xác nhận bằng văn bản.
 
@@ -128,7 +128,7 @@ try {
 
 Vite mặc định dùng cổng 5173 trong cấu hình dự án.
 
-> **Không chạy trên DB chính.** Dùng [preview cô lập](#preview-2151c) để nghiệm thu. Trước khi chạy thủ công, xác minh catalog, server và login riêng.
+> **Không chạy trên DB chính.** Chỉ tiếp tục khi đã xác nhận catalog thử nghiệm, SQL Server và login riêng đúng với bản cài mới.
 ## 8. Chạy backend
 
 Kiểm tra đúng DB thử theo [README](README.md) trước khi chạy. Startup không đăng ký mô hình. Phân tích có thể ghi AIModels và AnalysisHistory. Từ thư mục gốc, mở một terminal riêng.
