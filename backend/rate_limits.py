@@ -51,7 +51,7 @@ class RollingLimit:
 
 
 def rate_exceeded(delay):
-    return HTTPException(429, "Qua nhieu yeu cau. Vui long thu lai sau.", headers={"Retry-After": str(delay)})
+    return HTTPException(429, "Quá nhiều yêu cầu. Vui lòng thử lại sau.", headers={"Retry-After": str(delay)})
 
 
 def request_source(request):

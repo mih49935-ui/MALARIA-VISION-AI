@@ -52,8 +52,10 @@ BEGIN TRY
     GRANT SELECT, INSERT ON OBJECT::dbo.[AuditLogs] TO [malaria_backend_role];
     GRANT SELECT, INSERT ON OBJECT::dbo.[ChatMessages] TO [malaria_backend_role];
     GRANT SELECT, INSERT ON OBJECT::dbo.[ModelEvaluations] TO [malaria_backend_role];
+    GRANT SELECT, INSERT ON OBJECT::dbo.[PasswordResetTokens] TO [malaria_backend_role];
+    GRANT UPDATE ON OBJECT::dbo.[PasswordResetTokens] ([Attempts], [UsedAt], [ResetTokenHash], [ResetTokenExpiresAt]) TO [malaria_backend_role];
 
-    IF (SELECT COUNT(*) FROM sys.database_permissions WHERE grantee_principal_id=USER_ID('malaria_backend_role')) <> 94
+    IF (SELECT COUNT(*) FROM sys.database_permissions WHERE grantee_principal_id=USER_ID('malaria_backend_role')) <> 100
        OR EXISTS (SELECT 1 FROM sys.database_permissions WHERE grantee_principal_id=USER_ID('malaria_backend_role')
                   AND (class<>1 OR state<>'G'))
         THROW 51006, 'Unexpected runtime grant set.', 1;

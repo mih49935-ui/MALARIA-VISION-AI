@@ -1,32 +1,38 @@
-﻿# Nghiệm thu 21.5.1B và 21.5.1C · 15/12/2026
+# Tổng hợp bằng chứng kiểm thử — MALARIA VISION AI
 
-**136 mục, 132 PASS, 0 FAIL, 4 NOT TESTED.** Gồm 23 nhóm tích hợp trên SQL cô lập, 102 ca Chromium có ảnh và 7 kiểm tra kỹ thuật đạt. Build độc lập trả 0. Bốn mục chưa thử là preview tương tác, tải nhiều tiến trình, mọi tổ hợp thao tác UI và đọc ngược PDF sau render. Không cộng dồn báo cáo lịch sử.
+Tài liệu tổng hợp kết quả kiểm thử gần nhất trên mã nguồn hiện hành (cập nhật 17/12/2026) dùng cho Chương 3/Chương 4 báo cáo đồ án và hồ sơ nghiệm thu. Toàn bộ kiểm thử ghi dữ liệu sau bước 21.5.1 chỉ chạy trên database tạm hoặc môi trường Demo cô lập `MalariaAI_DB_DEMO`, tuyệt đối không tác động `MalariaAI_DB` chính.
 
-[Hồi quy và cách đếm](STEP_21_5_1C_REGRESSION_REPORT.md) · [Bảo mật](STEP_21_5_1B_SECURITY_AND_REMEDIATION_REPORT.md) · [Giao diện](UI_REVIEW_REPORT.md) · [Mở ba vai trò](SETUP_GUIDE.md#preview-2151c) · [Thư viện ảnh cục bộ](artifacts/2151c/index.html)
+## 1. Tổng hợp kết quả kiểm thử mới nhất (17/12/2026)
 
-## Kết quả lịch sử
+| Hạng mục kiểm thử | Công cụ / Script | Kết quả | Phạm vi xác nhận |
+|---|---|---|---|
+| Frontend lint & production build | `npm run lint` (`oxlint`), `npm run build` (`vite build`) | **PASS** | `0` warnings, `0` errors trên 88 files; build thành công `frontend/dist` (`3.04s`). |
+| Gói cài đặt SQL sạch | `database/init_local.sql`, `schema.sql`, `runtime.sql` | **PASS** | Cài và chạy lại idempotent trên database tạm `MalariaAI_Package_*`: **17 bảng**, **188 cột**, **100 quyền** cho `malaria_backend_role`; role runtime xác nhận `IS_MEMBER('malaria_backend_role')=1`, `db_owner=0`, `HAS_DBACCESS('MalariaAI_DB')=0`. |
+| Quên mật khẩu DB/API (fixture cô lập) | `backend/test_password_reset.py` | **PASS (12/12)** | Cô lập `MalariaAI_DB_DEMO`; fail-closed `503` khi thiếu SMTP; email lạ trả `200` chung; OTP lưu HMAC-SHA256; `/resend` vô hiệu mã cũ; giới hạn `429` sau 3 lần/giờ/email; khóa mã sau 5 lần nhập sai; từ chối mã hết hạn; `/reset` băm Argon2id, thu hồi `AuthSessions`, chống dùng lại token, giữ nguyên `DoctorProfiles`; mock `smtplib.SMTP` STARTTLS; không in OTP/mật khẩu ra console. |
+| Giao diện Quên mật khẩu & hồi quy 36 mục | `frontend/_password_reset_playwright.mjs` | **PASS (9/9)** | `/login` → `/forgot-password` và truy cập trực tiếp không bị redirect sai; hiển thị lỗi SMTP `503` tiếng Việt có dấu từ backend `8001`; bước 2 hiển thị email, cooldown gửi lại `60s`, đếm ngược hiệu lực OTP `MM:SS`; bước 3 xác nhận mật khẩu và quay về `/login`; giữ nguyên **13 mục User, 10 mục Doctor, 13 mục Admin**. |
+| Đồng bộ OpenAPI & Admin mở rộng | TestClient trên `demo_app.app` + `MalariaAI_DB_DEMO` | **PASS** | **113** OpenAPI paths; đủ 4 endpoint `/api/auth/password-reset/*` và 5 endpoint `/api/admin/operations/*`; kiểm tra HTTP `200` với Admin, `401` khi chưa đăng nhập, và `chat-activity` không trả `MessageContent`. |
+| Mở rộng Admin (đợt nâng cấp trước) | `ADMIN_UPGRADE_REPORT.md` | **PASS** | Dashboard + 13 trang Admin mở qua trình duyệt không lỗi console/4xx/5xx; xuất CSV tổng hợp; kiểm tra phân quyền User/Doctor trả `403`. |
+| Gửi Gmail SMTP thật | — | **NOT TESTED** | Chưa thiết lập Gmail SMTP và App Password trong `.env`/`.demo/.env` (theo đúng phạm vi bàn giao). |
+| Gọi Gemini Developer API thật | — | **NOT TESTED** | Chỉ kiểm thử bằng mock trong `test_gemini_mock_2144.py` / `test_removal_2151a.py`. |
+| Triển khai cloud & tải đồng thời lớn | — | **NOT TESTED** | Chưa triển khai cloud, chưa benchmark nhiều worker/thiết bị di động vật lý. |
 
-# Tổng hợp bằng chứng kiểm thử và trạng thái bước 21.5.1A
+---
 
-Ngày 15/12/2026, chạy backend/test_removal_2151a.py bằng Python 3.11.9 trong backend/.venv. Lần cuối trả mã 0. SQL Server dùng database tạm riêng và ảnh PNG tổng hợp. Xem [báo cáo nghiệm thu](STEP_21_5_1A_REMOVE_PATIENT_MANAGEMENT_REPORT.md).
+## 2. Bằng chứng hồi quy nền tảng (21.5.1A & 21.5.1B–C · 15/12/2026)
 
-| Phạm vi | Kết quả 21.5.1A |
-|---|---|
-| Đăng ký, đăng nhập, đăng xuất, sửa tên, đổi mật khẩu, vô hiệu phiên | PASS |
-| User, Doctor, Admin, truy cập chéo, xác minh, thu hồi quyền | PASS cho các ca trong runner |
-| API hồ sơ cũ và gửi patient_id khi dự đoán | PASS, API không đăng ký, metadata trả 422 |
-| MobileNetV2, Grad-CAM, UserID, sáu cột NULL, lịch sử cũ | PASS |
-| PDF, Excel, CSV và thống kê | PASS trên dữ liệu tổng hợp |
-| Tìm bác sĩ, chia sẻ, tin nhắn, nhận xét, thông báo, quản trị | PASS cho luồng API được liệt kê trong báo cáo |
-| Đánh giá mô hình | PASS đối chiếu JSON và biểu đồ đã lưu |
-| Gemini | PASS mock và trạng thái thiếu khóa. API thật NOT TESTED |
-| Chromium 1440 và 360 px | PASS cho menu, route cũ, phân tích, lịch sử, thống kê |
-| Dữ liệu thật, thiết bị di động thật, cloud, tải đồng thời | NOT TESTED |
+- **Nghiệm thu 21.5.1B & 21.5.1C** ([STEP_21_5_1C_REGRESSION_REPORT.md](STEP_21_5_1C_REGRESSION_REPORT.md)): **136 mục, 132 PASS, 0 FAIL, 4 NOT TESTED** (23 nhóm tích hợp SQL cô lập, 102 ca Playwright Chromium có ảnh tại `1440px` và `360px`, 7 kiểm tra kỹ thuật).
+- **Loại bỏ quản lý bệnh nhân độc lập 21.5.1A** (`backend/test_removal_2151a.py`):
+  - **PASS**: Đăng ký, đăng nhập, đăng xuất, sửa tên, đổi mật khẩu, vô hiệu phiên; truy cập chéo User/Doctor/Admin; `/api/patients` không còn được đăng ký (`404`); gửi metadata bệnh nhân khi `/api/ai/predict` bị từ chối (`422`); phân tích mới gắn `UserID` và để `NULL` 6 cột `Patient*`; MobileNetV2 + Grad-CAM + PDF/Excel/CSV + thống kê + yêu cầu xem xét + tin nhắn + thông báo + đánh giá mô hình.
+  - **NOT TESTED**: Dữ liệu bệnh nhân thật, thiết bị di động thật, cloud, Gemini API thật, Gmail SMTP thật.
 
-## Bằng chứng hiệu năng lịch sử
+---
 
-Cold prediction 11,962 ms (gồm nạp model); warm 4 request 97–115 ms, median 113 ms; Grad-CAM median 1,550 ms; overlay service median 1,505 ms; đọc overlay median 44 ms; history detail 39–41 ms; PDF 152–171 ms; statistics 31–35 ms. Đây là số đo loopback/fixture lịch sử, không phải SLA và chưa đo lại sau thay đổi.
+## 3. Số liệu hiệu năng tham khảo lịch sử (loopback/fixture)
 
-## Giới hạn
+Từ đợt đo trước bước thay đổi giao diện cuối (`test_step20_3_performance.py`, không phải cam kết SLA):
+- Cold prediction (gồm nạp checkpoint MobileNetV2): `11,962 ms`
+- Warm prediction (4 lượt): `97–115 ms` (median `113 ms`)
+- Sinh Grad-CAM median: `1,550 ms`; đọc lại overlay cached median: `44 ms`
+- Chi tiết lịch sử: `39–41 ms`; xuất PDF: `152–171 ms`; thống kê: `31–35 ms`
 
-Các runner cũ có thể dùng API đã bỏ hoặc đọc catalog chính. Dùng hướng dẫn 21.5.1A trong SETUP_GUIDE.md. Các phát hiện ngoài phạm vi ở 21.5.1 vẫn mở. Không huấn luyện lại hoặc đánh giá lại trên tập kiểm thử.
+Chi tiết đầy đủ trạng thái phát hành xem tại [FINAL_RELEASE_REVIEW_REPORT.md](FINAL_RELEASE_REVIEW_REPORT.md) và [PASSWORD_RESET_REPORT.md](PASSWORD_RESET_REPORT.md).

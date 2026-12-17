@@ -350,6 +350,34 @@ button {
   font-size: 13px;
 }
 
+.forgot-link-row { display:flex; justify-content:flex-end; margin-top:8px; }
+.forgot-link,.back-login { border:0; background:transparent; color:var(--primary); font-size:13px; font-weight:650; padding:3px 0; transition:color .18s,transform .18s; }
+.forgot-link:hover,.back-login:hover { color:var(--primary-dark); transform:translateY(-1px); }
+.forgot-link:disabled { color:#9aa7b1; cursor:not-allowed; transform:none; }
+.recovery-card { max-width:460px; }
+.recovery-progress { display:flex; gap:8px; margin:24px 0; }
+.recovery-progress i { height:4px; flex:1; border-radius:8px; background:#e5ebef; }
+.recovery-progress i.active { background:var(--primary); }
+.recovery-email-pill { display:flex; align-items:center; gap:8px; padding:10px 12px; border-radius:8px; background:#f2f7f9; color:#355061; font-size:13px; }
+.recovery-email-pill svg { flex-shrink:0; color:var(--primary); }
+.recovery-timer { display:flex; align-items:center; gap:8px; padding:10px 12px; border-radius:8px; background:#edf6ff; border:1px solid #d8eaff; color:#2b5d82; font-size:13px; font-weight:600; }
+.recovery-timer.expired { background:#fff0f0; border-color:#ffd7d7; color:#a52c2c; }
+.recovery-actions { display:flex; justify-content:space-between; gap:12px; }
+.recovery-actions button { font-size:12px; }
+.password-policy { margin:-12px 0 0; color:var(--muted); font-size:12px; line-height:1.5; }
+.recovery-notice { padding:12px; border-radius:8px; color:#176b52; background:#eaf8f2; font-size:13px; }
+.back-login { display:block; margin:20px auto 0; }
+[data-theme="dark"] .auth-right { background:#142532; }
+[data-theme="dark"] .auth-form-heading h2,[data-theme="dark"] .form-group label { color:#e7eff4; }
+[data-theme="dark"] .input-wrapper { border-color:#405360; }
+[data-theme="dark"] .input-wrapper input { color:#e7eff4; }
+[data-theme="dark"] .recovery-progress i { background:#405360; }
+[data-theme="dark"] .recovery-progress i.active { background:#26aaa6; }
+[data-theme="dark"] .recovery-email-pill { background:#1d3344; color:#cfe0ea; }
+[data-theme="dark"] .recovery-timer { background:#1a3245; border-color:#2b4a62; color:#9bd1ff; }
+[data-theme="dark"] .recovery-timer.expired { background:#3c1f24; border-color:#68333a; color:#ffb4b4; }
+@media(max-width:520px) { .recovery-card .auth-form-heading h2 { font-size:26px; } .recovery-actions { align-items:flex-start; flex-direction:column; } }
+
 .auth-demo-note {
   display: flex;
   align-items: flex-start;

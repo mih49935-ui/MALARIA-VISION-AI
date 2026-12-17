@@ -1,63 +1,69 @@
 # MALARIA VISION AI
 
-Ứng dụng đồ án hỗ trợ quan sát và phân loại ảnh tế bào máu bằng MobileNetV2, kèm bản đồ Grad-CAM để minh họa vùng ảnh có ảnh hưởng đến dự đoán. Hệ thống có cổng người dùng, bác sĩ và quản trị viên, được xây dựng phục vụ học tập và trình bày đồ án.
+Ứng dụng đồ án hỗ trợ quan sát và phân loại ảnh tế bào máu bằng MobileNetV2, kèm bản đồ nhiệt Grad-CAM để minh họa vùng ảnh tác động đến dự đoán. Hệ thống gồm 3 không gian làm việc theo vai trò **User (13 mục)**, **Doctor (10 mục)**, **Admin (13 mục)** cùng luồng **Quên mật khẩu qua OTP (`/forgot-password`)**, được xây dựng phục vụ học tập và trình bày đồ án.
 
 > **Giới hạn:** Đây là phần mềm nghiên cứu học tập, không phải thiết bị y tế, không thay thế chẩn đoán hoặc tư vấn của chuyên gia. Kết quả AI có thể sai và không được dùng làm căn cứ điều trị.
 
 ## Chức năng chính
 
-- Đăng ký, đăng nhập và phân quyền theo vai trò User, Doctor, Admin.
-- Tải ảnh tế bào máu lên để phân tích bằng mô hình MobileNetV2 hiện có.
-- Xem kết quả, lịch sử phân tích và hình minh họa Grad-CAM.
-- Chia sẻ kết quả để bác sĩ xem xét; trao đổi và nhận thông báo trong phạm vi ứng dụng.
-- Xem thống kê và xuất báo cáo PDF, Excel hoặc CSV.
-- Trợ lý Gemini là tùy chọn; không có API key trong repository. Khi bật, nội dung gửi tới dịch vụ ngoài cần tuân theo đồng ý của người dùng và điều khoản của nhà cung cấp.
+- **Xác thực & khôi phục tài khoản:** Đăng ký (User/Doctor), đăng nhập, đăng xuất (thu hồi phiên `AuthSessions`), đổi mật khẩu và Quên mật khẩu 3 bước qua OTP (`/forgot-password`).
+- **User (13 mục):** Tổng quan, Phân tích ảnh tế bào máu (MobileNetV2, gắn `UserID` cá nhân, không còn chức năng quản lý hồ sơ bệnh nhân độc lập), Kết quả phân tích & Grad-CAM (`Conv_1`), Lịch sử phân tích (tìm/lọc/xóa/xuất), Thống kê & xuất PDF/Excel/CSV, Tìm bác sĩ, Yêu cầu bác sĩ xem xét (kèm chia sẻ có đồng ý), Hỏi đáp với bác sĩ, Trợ lý AI giáo dục (Gemini allowlist + consent), Đánh giá mô hình AI, Thông báo, Tài khoản cá nhân, Cài đặt.
+- **Doctor (10 mục):** Tổng quan, Hồ sơ chuyên môn, Trạng thái xác minh/xét duyệt, Yêu cầu xem xét AI, Kết quả được chia sẻ, Nhận xét chuyên môn (lưu nháp/gửi chính thức), Hỏi đáp người dùng, Thông báo, Tài khoản cá nhân, Cài đặt.
+- **Admin (13 mục):** Tổng quan (KPI & giám sát dịch vụ), Quản lý người dùng, Quản lý bác sĩ (xét duyệt theo `revision`), 6 mục giám sát vận hành chỉ đọc (*Ca phân tích AI, Yêu cầu xem xét, Kết quả chia sẻ, Hoạt động hỏi đáp, Mô hình AI, Thống kê & báo cáo* — không lộ ảnh, đường dẫn file, nội dung chat hay nhận xét chuyên môn), Nhật ký hệ thống, Bảo mật, Thông báo, Cài đặt tài khoản.
 
 ## Kiến trúc
 
-- **Frontend:** React, Vite và Recharts.
-- **Backend:** Python, FastAPI, JWT và các API REST.
-- **Database:** Microsoft SQL Server; lớp truy cập dùng `pyodbc`.
-- **AI:** TensorFlow/Keras, MobileNetV2 và Grad-CAM.
-- **Báo cáo:** ReportLab cho PDF; OpenPyXL cho Excel.
+- **Frontend:** React 19, Vite 8, Recharts 3, Lucide React.
+- **Backend:** Python 3.11, FastAPI, Pydantic 2, PyJWT, `pwdlib` (Argon2id), HMAC-SHA256 OTP.
+- **Database:** Microsoft SQL Server (`pyodbc`).
+  - **`MalariaAI_DB` (chính, giữ nguyên):** 16 bảng nghiệp vụ / 179 cột (+ `dbo.sysdiagrams`), chưa chạy migration `PasswordResetTokens` từ workspace này.
+  - **`MalariaAI_DB_DEMO` (Demo cô lập):** 17 bảng nghiệp vụ / 188 cột (đã áp dụng migration `dbo.PasswordResetTokens` sau khi sao lưu đầy đủ).
+  - **`MalariaAI_Package` (`database/schema.sql` bản cài mới):** 17 bảng / 188 cột, `database/runtime.sql` cấp 100 quyền tối thiểu cho `malaria_backend_role`.
+- **AI:** TensorFlow/Keras `MobileNetV2` + `Grad-CAM` cục bộ; `Gemini Developer API` (tùy chọn).
+- **Báo cáo:** ReportLab (PDF), OpenPyXL (`.xlsx`), CSV an toàn chống formula injection.
 
 ```text
 Trình duyệt
     │
-    ├── React + Vite
-    │       └── REST API, xác thực JWT
+    ├── React + Vite (13 User / 10 Doctor / 13 Admin + /forgot-password)
+    │       └── REST API (113 OpenAPI paths), xác thực Bearer JWT
     │
     └── FastAPI
-            ├── SQL Server
-            ├── MobileNetV2 + Grad-CAM (khi có artifact được phép sử dụng)
+            ├── SQL Server (pyodbc — MalariaAI_DB / MalariaAI_DB_DEMO / MalariaAI_Package)
+            ├── MobileNetV2 + Grad-CAM (khi có artifact được cấp phép)
+            ├── Gemini Developer API (tùy chọn, allowlist + consent)
+            ├── SMTP Mail Server (tùy chọn cho OTP; fail-closed 503 khi chưa cấu hình)
             └── PDF / Excel / CSV
 ```
 
-## Bắt đầu
+## Khôi phục mật khẩu & Email SMTP
 
-Hướng dẫn cài đặt và chạy **trên Windows cục bộ** nằm trong [SETUP_GUIDE.md](SETUP_GUIDE.md). Hướng dẫn tạo schema và tài khoản runtime nằm trong [database/README.md](database/README.md).
+- Luồng `/forgot-password` áp dụng cho mọi tài khoản đang hoạt động (`User`, `Doctor`, `Admin`) qua `/api/auth/password-reset/{request,resend,verify,reset}`.
+- OTP 6 chữ số có hiệu lực **5 phút**, bảo vệ bằng **HMAC-SHA256** (`OtpHash`), tối đa **5 lần nhập sai**, giới hạn gửi lại 3 lần/giờ/email và 10 lần/giờ/IP; `reset_token` dùng một lần hạn **10 phút**; mật khẩu mới lưu bằng **Argon2id** và thu hồi toàn bộ phiên JWT cũ trong `dbo.AuthSessions`.
+- Không in OTP hoặc mật khẩu ra console/log.
+- **Trạng thái SMTP:** Hệ thống mặc định **fail-closed (HTTP 503)** khi chưa cấu hình SMTP. Toàn bộ kịch bản DB/API/UI Quên mật khẩu đã kiểm thử đạt trên môi trường Demo cô lập với fixture và mock `smtplib.SMTP`; **gửi Gmail SMTP thật chưa kiểm thử trực tuyến** do chưa cấu hình App Password trong `.env`/`.demo/.env`. Khi cần bật thật, thiết lập `PASSWORD_RESET_EMAIL_MODE=smtp`, `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=587`, `SMTP_FROM`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_STARTTLS=true`, `SMTP_USE_SSL=false` trong `.env` cục bộ (không commit).
 
-Bản cài mới phải dùng database riêng `MalariaAI_Package` theo hướng dẫn. Không chạy script cài đặt, migration hoặc kiểm thử ghi dữ liệu trên `MalariaAI_DB` của máy chủ đồ án. Không sao chép `.env`, DPAPI, database hay tài khoản từ máy phát triển sang máy khác.
+## Bắt đầu & Cài đặt
 
-Các tệp `.env.example` chỉ là mẫu; điền secret riêng trong môi trường cục bộ và không commit chúng. Frontend chỉ nhận cấu hình không bí mật. Không đưa JWT secret, mật khẩu SQL hoặc Gemini API key vào biến `VITE_`.
+Hướng dẫn cài đặt mới **trên Windows cục bộ** nằm tại [SETUP_GUIDE.md](SETUP_GUIDE.md). Hướng dẫn tạo schema và tài khoản runtime nằm tại [database/README.md](database/README.md).
+
+- Bản cài mới dùng database riêng `MalariaAI_Package`. Tuyệt đối không chạy script cài đặt, migration hoặc kiểm thử ghi dữ liệu trên `MalariaAI_DB` chính.
+- Các tệp `.env.example` chỉ là mẫu; điền secret riêng cục bộ và không commit `.env`, `.demo/`, tệp `.dpapi`, sao lưu `.bak`, dataset hay model weights.
 
 ## Mô hình, dữ liệu và giới hạn quyền sử dụng
 
-Gói mã nguồn không kèm dataset, ảnh mẫu, weights ImageNet, checkpoint đã tinh chỉnh, ảnh người dùng tải lên, database backup hoặc các tệp kết quả đánh giá. Vì vậy, bản source-only chưa thể chạy suy luận cho đến khi chủ sở hữu cung cấp riêng artifact đúng phiên bản và có quyền sử dụng. Không lấy artifact từ cache cá nhân hoặc nguồn ngoài để thay thế.
+Gói mã nguồn trên GitHub không kèm dataset, ảnh mẫu, pretrained weights, checkpoint `.keras`, ảnh upload, database backup hoặc các tệp kết quả đánh giá. Citation không đồng nghĩa giấy phép phân phối; xem chi tiết tại [MODEL_CARD.md](MODEL_CARD.md), [DATASET_CITATION.md](DATASET_CITATION.md), [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) và [SBOM.spdx.json](SBOM.spdx.json).
 
-Citation không đồng nghĩa với giấy phép sử dụng hoặc phân phối dataset. Quyền đối với dataset, ảnh, pretrained weights, checkpoint, biểu đồ và inference cần được xác nhận riêng. `THIRD_PARTY_NOTICES.md` và `SBOM.spdx.json` ghi rõ các mục đã có bằng chứng và các mục còn `NOASSERTION`; không suy diễn quyền từ trạng thái repository Private.
+## Tài liệu báo cáo & đặc tả
 
-Repository hiện không cấp giấy phép mới cho mã nguồn hay tài nguyên bên thứ ba. Các biểu đồ đánh giá cũ vẫn xuất hiện trong lịch sử Git. Quyền của chúng chưa được xác nhận; quyền truy cập repository cũng cho phép xem lịch sử đó. Cần giải quyết quyền hoặc có quyết định xử lý history riêng trước khi mời người xem mới.
-
-## Tài liệu
-
-- [Hướng dẫn cài đặt cục bộ](SETUP_GUIDE.md)
-- [Đặc tả mô hình](AI_MODEL_SPEC.md) và [model card](MODEL_CARD.md)
-- [Citation dataset](DATASET_CITATION.md)
-- [Thông báo bên thứ ba](THIRD_PARTY_NOTICES.md) và [SBOM](SBOM.spdx.json)
-- [Từ điển cơ sở dữ liệu](DATABASE_DICTIONARY.md) và [hướng dẫn gói SQL](database/README.md)
-- Các đặc tả kiến trúc, use case, sequence và acceptance report được lưu trong repository.
+- [Hướng dẫn cài đặt cục bộ](SETUP_GUIDE.md) và [Gói SQL cài đặt](database/README.md)
+- [Đặc tả kiến trúc hệ thống](SYSTEM_ARCHITECTURE_SPEC.md)
+- [Đặc tả BFD](BFD_SPEC.md), [Use Case](USE_CASE_SPEC.md), [Sequence Diagram](SEQUENCE_DIAGRAM_SPEC.md), [Class Diagram](CLASS_DIAGRAM_SPEC.md)
+- [Từ điển dữ liệu SQL Server](DATABASE_DICTIONARY.md)
+- [Đặc tả mô hình AI](AI_MODEL_SPEC.md) và [Model Card](MODEL_CARD.md)
+- [Tổng hợp kiểm thử](TESTING_SUMMARY.md), [Báo cáo Quên mật khẩu](PASSWORD_RESET_REPORT.md), [Báo cáo rà soát phiên bản cuối](FINAL_RELEASE_REVIEW_REPORT.md)
+- [Chỉ mục hình, bảng và phụ lục báo cáo](REPORT_FIGURE_TABLE_INDEX.md)
 
 ## Trạng thái repository
 
-Repository được giữ ở chế độ **Private** để phục vụ bàn giao học tập. Mã nguồn này không phải bản phát hành công khai. Không đưa dữ liệu cá nhân, credentials, dataset, model artifact hoặc tài nguyên chưa xác nhận quyền vào commit.
+Repository `https://github.com/mih49935-ui/MALARIA-VISION-AI` được giữ ở chế độ **Private** để phục vụ bàn giao học tập. Không đưa credentials, `.env`, dữ liệu cá nhân, backup database, dataset hoặc model weights chưa xác minh quyền phân phối vào commit.

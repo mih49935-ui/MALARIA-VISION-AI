@@ -2,9 +2,17 @@
 
 ## Phạm vi và cách đọc
 
-Metadata lấy bằng truy vấn chỉ đọc trên `MalariaAI_DB` ngày 14/12/2026; nguồn cấu trúc ưu tiên catalog SQL Server, đối chiếu `database/schema.sql` và migration. Không truy vấn nội dung bản ghi nghiệp vụ. Kiểu cột, nullability, identity, default, PK, unique, CHECK và FK dưới đây là metadata thực tế. Ý nghĩa tiếng Việt được diễn giải từ tên trường và cách dùng trong source; không phải extended property SQL.
+Metadata nền tảng lấy bằng truy vấn chỉ đọc trên `MalariaAI_DB` ngày 14/12/2026, đối chiếu cùng `database/schema.sql`, `database/sql_server_password_reset_migration.sql` và kiểm tra trực tiếp trên `MalariaAI_DB_DEMO` ngày 17/12/2026. Không truy vấn nội dung bản ghi nghiệp vụ. Kiểu cột, nullability, identity, default, PK, unique, CHECK và FK dưới đây là metadata thực tế.
 
-**16 bảng nghiệp vụ / 179 cột.** Bảng hỗ trợ `dbo.sysdiagrams` có 5 cột, được xác nhận ở báo cáo 21.4.4; giữ nguyên nhưng không liệt kê như thực thể. Tổng vật lý 17 bảng/184 cột.
+### Phân biệt cấu trúc Database chính và Database Demo / Cài sạch
+
+| Môi trường | Database | Bảng nghiệp vụ | Tổng cột | Trạng thái `dbo.PasswordResetTokens` |
+|---|---|---:|---:|---|
+| Hệ thống chính (giữ nguyên) | `MalariaAI_DB` | 16 (+ `dbo.sysdiagrams` 5 cột) | 179 (+5 = 184) | Chưa chạy migration từ workspace này |
+| Môi trường Demo cô lập | `MalariaAI_DB_DEMO` | 17 | 188 | Đã tạo lúc `2026-12-17 00:04:12` qua `sql_server_password_reset_migration.sql` (kèm backup trước migration) |
+| Gói cài mới (`database/schema.sql`) | `MalariaAI_Package` | 17 | 188 | Đã tích hợp sẵn vào `database/schema.sql` và `database/runtime.sql` (100 quyền cho `malaria_backend_role`) |
+
+> Lưu ý: Bảng `dbo.Patients` và các cột snapshot `Patient*` trong `dbo.AnalysisHistory` vẫn được giữ trong cả hai database làm schema/data legacy; ứng dụng hiện hành không còn endpoint `/api/patients` và luôn ghi `NULL` vào các cột này đối với phân tích mới.
 
 ## dbo.AIModels
 
@@ -288,6 +296,28 @@ Ràng buộc CHECK:
 - `CK_Notifications_Read`: `([IsRead]=(0) AND [ReadAt] IS NULL OR [IsRead]=(1) AND [ReadAt] IS NOT NULL)`
 - `CK_Notifications_Type`: `([NotificationType]='SECURITY' OR [NotificationType]='DOCTOR_VERIFIED' OR [NotificationType]='SHARE_REVOKED' OR [NotificationType]='NEW_MESSAGE' OR [NotificationType]='REVIEW_CANCELLED' OR [NotificationType]='REVIEW_REJECTED' OR [NotificationType]='REVIEW_COMPLETED' OR [NotificationType]='REVIEW_ACCEPTED' OR [NotificationType]='REVIEW_REQUEST' OR [NotificationType]='SYSTEM')`
 
+## dbo.PasswordResetTokens *(trong `MalariaAI_DB_DEMO` và `database/schema.sql`)*
+
+Lưu mã OTP và token đặt lại mật khẩu một lần (dạng băm HMAC-SHA256) cho chức năng Quên mật khẩu.
+
+PK: `ResetID`.
+
+| # | Cột | Kiểu SQL Server | NULL | Identity | DEFAULT | UNIQUE | Ý nghĩa |
+|---:|---|---|---|---|---|---|---|
+| 1 | `ResetID` | `bigint` | NOT NULL | YES | — | — | Mã yêu cầu đặt lại mật khẩu. |
+| 2 | `UserID` (FK) | `int` | NOT NULL | — | — | — | Tài khoản yêu cầu khôi phục mật khẩu (`ON DELETE CASCADE`). |
+| 3 | `OtpHash` | `char(64)` | NOT NULL | — | — | — | Giá trị HMAC-SHA256 hex 64 ký tự của mã OTP 6 chữ số (không lưu plaintext). |
+| 4 | `ExpiresAt` | `datetime2(0)` | NOT NULL | — | — | — | Thời điểm hết hạn OTP (mặc định +5 phút UTC). |
+| 5 | `Attempts` | `tinyint` | NOT NULL | — | `DF_PasswordReset_Attempts: ((0))` | — | Số lần nhập sai OTP hiện tại. |
+| 6 | `UsedAt` | `datetime2(0)` | YES | — | — | — | Thời điểm OTP đã dùng, bị vô hiệu hóa khi resend hoặc bị khóa do quá 5 lần sai. |
+| 7 | `ResetTokenHash` | `char(64)` | YES | — | — | — | Giá trị HMAC-SHA256 hex của `reset_token` cấp sau khi xác minh OTP thành công. |
+| 8 | `ResetTokenExpiresAt` | `datetime2(0)` | YES | — | — | — | Thời điểm hết hạn của `reset_token` (mặc định +10 phút UTC). |
+| 9 | `CreatedAt` | `datetime2(0)` | NOT NULL | — | `DF_PasswordReset_Created: (sysutcdatetime())` | — | Thời điểm tạo bản ghi khôi phục (UTC). |
+
+Ràng buộc CHECK & Chỉ mục:
+- `CK_PasswordReset_Attempts`: `([Attempts]<=(5))`
+- Chỉ mục hỗ trợ: `IX_PasswordReset_User (UserID, ResetID DESC)` và `IX_PasswordReset_Expiry (ExpiresAt)`.
+
 ## dbo.Patients
 
 Bảng hồ sơ legacy thuộc tài khoản User; không có endpoint quản lý đang được đăng ký trong ứng dụng hiện tại.
@@ -419,6 +449,7 @@ Multiplicity được suy ra từ unique key của bảng đích và nullability
 | `FK_ModelEvaluations_AIModels` | `dbo.ModelEvaluations` (`ModelID`) | `dbo.AIModels` (`ModelID`) | NO_ACTION / NO_ACTION | `dbo.AIModels` 1 — `dbo.ModelEvaluations` 0..* |
 | `FK_Notifications_Request` | `dbo.Notifications` (`RequestID`) | `dbo.ReviewRequests` (`RequestID`) | NO_ACTION / NO_ACTION | `dbo.ReviewRequests` 1 — `dbo.Notifications` 0..* (FK có thể NULL) |
 | `FK_Notifications_User` | `dbo.Notifications` (`UserID`) | `dbo.Users` (`UserID`) | NO_ACTION / NO_ACTION | `dbo.Users` 1 — `dbo.Notifications` 0..* |
+| `FK_PasswordReset_Users` | `dbo.PasswordResetTokens` (`UserID`) | `dbo.Users` (`UserID`) | CASCADE / NO_ACTION | `dbo.Users` 1 — `dbo.PasswordResetTokens` 0..* |
 | `FK_Patients_Users` | `dbo.Patients` (`UserID`) | `dbo.Users` (`UserID`) | NO_ACTION / NO_ACTION | `dbo.Users` 1 — `dbo.Patients` 0..* |
 | `FK_ReviewRequests_Analysis` | `dbo.ReviewRequests` (`AnalysisID`) | `dbo.AnalysisHistory` (`AnalysisID`) | NO_ACTION / NO_ACTION | `dbo.AnalysisHistory` 1 — `dbo.ReviewRequests` 0..* |
 | `FK_ReviewRequests_Doctor` | `dbo.ReviewRequests` (`DoctorID`) | `dbo.DoctorProfiles` (`DoctorID`) | NO_ACTION / NO_ACTION | `dbo.DoctorProfiles` 1 — `dbo.ReviewRequests` 0..* |
@@ -431,4 +462,7 @@ Multiplicity được suy ra từ unique key của bảng đích và nullability
 - SQL Server index/constraint metadata hiển thị UNIQUE kể cả unique index lọc (`WHERE IsActive=1`, `IsOpen=1`, `ClientMessageID IS NOT NULL`); filter đã được ghi ở từng cột.
 - FK ghép `FK_ReviewRequests_Share` gắn đồng thời ShareID, AnalysisID, UserID và DoctorID để bảo đảm yêu cầu dùng đúng share/analysis/owner/doctor.
 - `AuthSessions` dùng `TokenID` kiểu `uniqueidentifier` làm PK; chỉ số unique ghép `(ExpiresAt, TokenID)` được giữ như index, không phải PK.
-- `dbo.sysdiagrams` là bảng hỗ trợ Database Diagrams, không thuộc 16 thực thể nghiệp vụ và không được đưa vào Class Diagram.
+- `dbo.sysdiagrams` là bảng hỗ trợ Database Diagrams trên `MalariaAI_DB`, không thuộc 16–17 thực thể nghiệp vụ và không được đưa vào Class Diagram.
+
+## Bổ sung từ điển: Admin workspace
+Scope mở rộng Admin dùng lại `AnalysisHistory`, `ReviewRequests`, `AnalysisShares`, `ConsultationMessages`, `AIModels`, `ModelEvaluations`, không thêm bảng/cột. API Admin không trả đường dẫn file, dữ liệu bệnh nhân hay nội dung chat/review.

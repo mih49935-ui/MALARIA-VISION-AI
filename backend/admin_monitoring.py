@@ -105,6 +105,10 @@ def dashboard_counts(cursor, now):
         "SELECT COUNT(DISTINCT RequestID), COUNT_BIG(*) FROM dbo.ConsultationMessages"
     ).fetchone()
     opened = cursor.execute("SELECT COUNT_BIG(*) FROM dbo.ReviewRequests WHERE AcceptedAt IS NOT NULL").fetchval()
+    shares = int(cursor.execute("SELECT COUNT_BIG(*) FROM dbo.AnalysisShares").fetchval() or 0)
+    overdue_requests = int(cursor.execute(
+        "SELECT COUNT_BIG(*) FROM dbo.ReviewRequests WHERE IsOpen=1 AND CreatedAt<DATEADD(day,-7,SYSUTCDATETIME())"
+    ).fetchval() or 0)
     return {
         "accounts": accounts,
         "system": {"total_analyses": total},
@@ -113,6 +117,8 @@ def dashboard_counts(cursor, now):
         "review_requests": requests,
         "professional_reviews": responses,
         "conversations": {"opened": opened, "with_messages": message_threads, "messages": messages},
+        "share_count": shares,
+        "overdue_review_requests": overdue_requests,
         "activity": activity_counts(cursor, now, modern_reviews),
     }
 

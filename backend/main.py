@@ -19,6 +19,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
 
 from auth import router as auth_router
+from password_reset import router as password_reset_router
 from db import (
     test_db_connection,
     clear_history,
@@ -44,6 +45,7 @@ from model_evaluation import router as model_evaluation_router
 from reports import router as reports_router
 from statistics import router as statistics_router
 from admin import router as admin_router
+from admin_operations import router as admin_operations_router
 from admin_doctors import router as admin_doctors_router
 from doctor import router as doctor_router
 from professional_reviews import router as professional_reviews_router
@@ -103,12 +105,14 @@ app.add_middleware(RequestBodyLimit, upload_limit=MAX_IMAGE_BYTES + 1024 * 1024)
 # ==========================================
 
 app.include_router(auth_router)
+app.include_router(password_reset_router)
 app.include_router(ai_chat_router)
 app.include_router(gradcam_router)
 app.include_router(model_evaluation_router)
 app.include_router(reports_router)
 app.include_router(statistics_router)
 app.include_router(admin_router)
+app.include_router(admin_operations_router)
 app.include_router(admin_doctors_router)
 app.include_router(doctor_router)
 app.include_router(user_portal_router)

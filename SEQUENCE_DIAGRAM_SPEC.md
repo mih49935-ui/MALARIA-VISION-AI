@@ -2,203 +2,243 @@
 
 ## Ký hiệu chung
 
-- Các request HTTP và DB/API call trong backend đều chờ kết quả trong cùng request, vẽ **synchronous call**; response/error là **reply nét đứt**. React dùng `await fetch`; đây vẫn là request–reply, không phải message queue.
-- Activation: bắt đầu khi lifeline nhận message/call; kết thúc sau reply/exception/commit. SQL transaction vẽ activation từ lúc mở connection/transaction tới commit/rollback.
-- Backend lifeline nên đặt tên `FastAPI route/module.function` (đây là module/function thực tế, không phải class Controller). `Boundary`, `Control`, `Entity` dưới đây là stereotype phân tích để sắp lifeline, không khẳng định có class Python cùng tên.
-- Guard dùng `alt [điều kiện]`; tùy chọn dùng `opt`; polling/paging dùng `loop`. Không có queue/async event bus trong các luồng bên dưới.
+- Mọi request HTTP từ React (`fetch` / `apiFetch`) tới FastAPI và truy vấn `pyodbc` tới SQL Server đều là **lời gọi đồng bộ (synchronous call)**; phản hồi/lỗi là **reply nét đứt**.
+- **Activation bar:** mở khi lifeline nhận message và đóng ngay khi trả kết quả/lỗi hoặc hoàn tất `commit`/`rollback`.
+- Tên lifeline ở backend phản ánh đúng module/hàm thực tế (`auth.login`, `password_reset.verify`, `admin_operations.analyses`, ...); `Boundary`/`Control`/`Entity` chỉ là stereotype phân tích khi sắp xếp cột trên StarUML.
+- Các khối rẽ nhánh sử dụng `alt [điều kiện]`, tùy chọn `opt [điều kiện]`.
 
-## SD-01 — Đăng ký tài khoản
+---
 
-**Lifeline trái → phải:** `User` (Actor) → `AuthScreen` (React Boundary, `App.jsx`) → `authApi.registerApi()` → `FastAPI auth.register` → `SQL Server` (Users, DoctorProfiles, AuthSessions, AuditLogs).
+## SD-01 — Đăng ký tài khoản (`POST /api/auth/register`)
 
-| # | Message / kiểu | Tham số hoặc kết quả |
-|---:|---|---|
-| 1 | User → AuthScreen: submit form | full_name, email, password, confirm, role; Doctor fields nếu role Doctor |
-| 2 | AuthScreen → registerApi: gọi sync | các field form; helper hiện tại `registerApi(fullName,email,password)` gửi ba field cơ bản; form Doctor đầy đủ được gửi từ luồng đăng ký tích hợp riêng của App |
-| 3 | Boundary → FastAPI: `POST /api/auth/register` sync HTTP | `RegisterRequest`; API dùng request source để áp quota |
-| 4 | FastAPI → SQL: `SELECT email` / `INSERT dbo.Users` | chuẩn hóa email, Argon2id hash; nhận `UserID` |
-| 5 | `opt [role == Doctor]`: insert `DoctorProfiles` PENDING + notice | User không vào nhánh này |
-| 6 | FastAPI → SQL: `insert_audit_log`, `issue_access_token` / INSERT AuthSessions, COMMIT | JWT claims `{sub,jti,iat,exp,iss,aud}` |
-| 7 | FastAPI ⇢ Boundary: HTTP 200, access_token/user/verification | Activation SQL/route kết thúc sau commit |
-| 8 | Boundary ⇢ User: chuyển vào role home | lưu account/token bằng `AuthContext` |
+**Lifeline:** `User/Doctor` → `AuthScreen (App.jsx)` → `FastAPI auth.register` → `SQL Server (Users, DoctorProfiles, AuthSessions, AuditLogs)`.
 
-`alt [422/400/429/500]`: hiển thị lỗi; không trả token thành công; transaction rollback khi SQL lỗi. Căn cứ: `backend/auth.py:95`, `backend/security.py:58`, `frontend/src/services/authApi.js:47`, `frontend/src/App.jsx:30`.
+1. Actor nhập form đăng ký và gửi yêu cầu.
+2. `AuthScreen` gọi `POST /api/auth/register` với `RegisterRequest`.
+3. `auth.register` kiểm tra `registration_requests` quota, độ dài tên, kiểm tra trùng email (`get_user_by_email`).
+4. Trong transaction: INSERT `dbo.Users` với mật khẩu băm Argon2id (`hash_password`).
+5. `opt [role == "Doctor"]`: INSERT `dbo.DoctorProfiles` (`VerificationStatus='PENDING'`, `IsDemo=DEMO_MODE`) và `broadcast_notice(DOCTOR_REGISTERED)` cho Admin.
+6. Ghi `insert_audit_log("REGISTER")`, gọi `issue_access_token` (INSERT `dbo.AuthSessions` + ký JWT), `COMMIT`.
+7. Trả HTTP `200 {access_token, user, doctor_verification}`; `AuthContext.loginWithResponse()` lưu phiên và điều hướng về dashboard theo vai trò.
 
-## SD-02 — Đăng nhập
+`alt [payload sai] 422`; `[email trùng] 400`; `[rate limit] 429`; `[lỗi SQL] 500`.
 
-**Lifeline:** `User/Doctor/Admin` → `AuthScreen` → `loginApi()` → `auth.login` → `SQL Server` → `AuthContext`.
+---
 
-1. User submit `email,password`.
-2. `loginApi(email,password)` gọi `POST /api/auth/login` (JSON) — sync HTTP.
-3. `login` kiểm tra login/source rate limits; đọc user, verify password hash; account lock trong transaction.
-4. `[credential hợp lệ và active]` `issue_access_token(cursor,user_id)` tạo JWT và insert `AuthSessions`; update `Users.LastLoginAt/UpdatedAt`, audit LOGIN; COMMIT.
-5. Reply `200 {access_token,token_type,user,doctor_verification}`; `AuthContext.loginWithResponse()` lưu session/client state và điều hướng role home.
+## SD-02 — Đăng nhập (`POST /api/auth/login`)
 
-`alt [credential sai hoặc inactive]` → `401` chung. `alt [rate limit]` → `429 + Retry-After`. `alt [SQL/session unavailable]` → `503`. Activation route/SQL dừng tại reply. Căn cứ: `backend/auth.py:152`, `backend/security.py:88`, `:121`, `frontend/src/services/authApi.js:41`, `frontend/src/AuthContext.jsx:1`.
+**Lifeline:** `User/Doctor/Admin` → `AuthScreen (App.jsx)` → `FastAPI auth.login` → `SQL Server (Users, AuthSessions, AuditLogs)` → `AuthContext`.
 
-## SD-03 — Đăng xuất và thu hồi JWT
+1. Actor nhập `email`, `password` và gửi form.
+2. `AuthScreen` gọi `POST /api/auth/login`.
+3. `auth.login` kiểm tra `login_requests` và `login_failures`; truy vấn user và kiểm tra `verify_password` (dùng `DUMMY_PASSWORD_HASH` nếu user không tồn tại).
+4. `[hợp lệ & IsActive=1]`: refund `login_failures`, khóa dòng user (`lock_session_user`), gọi `issue_access_token` (INSERT `dbo.AuthSessions`), cập nhật `LastLoginAt`, ghi `AuditLogs("LOGIN")`, `COMMIT`.
+5. Trả HTTP `200 {access_token, token_type, user, doctor_verification}`; `AuthContext` điều hướng sang trang chủ vai trò.
 
-**Lifeline:** Actor → React `AuthContext` → auth request helper → `auth.logout` → security dependency → SQL `AuthSessions`.
+`alt [sai thông tin hoặc bị khóa] 401`; `[vượt giới hạn] 429 + Retry-After + record_login_limit`; `[lỗi SQL] 503`.
 
-1. Client gửi `POST /api/auth/logout`, `Authorization: Bearer <token>`.
-2. `get_current_user()` decode claims rồi truy vấn session/user active.
-3. `logout()` lấy `jti` từ session context; `revoke_session(cursor,user_id,token_id)` đặt `RevokedAt`; commit.
-4. Reply `{message}`; client xóa token/account state và điều hướng login.
-5. Request tiếp theo cùng JWT → không có session hợp lệ → `401`.
+---
 
-`alt [token thiếu/sai/hết hạn/đã revoke]` → `401`; activation SQL không bắt đầu nếu JWT không xác thực. Căn cứ: `backend/auth.py:277`, `backend/security.py:121`, `:152`.
+## SD-03 — Đăng xuất và thu hồi JWT (`POST /api/auth/logout`)
 
-## SD-04 — Quản lý tài khoản cá nhân
+**Lifeline:** `Actor` → `AuthContext` → `FastAPI auth.logout` → `security.get_current_user` → `SQL Server (AuthSessions, AuditLogs)`.
 
-**Lifeline:** User → `SettingsView.jsx` → `PUT /api/auth/profile` hoặc `PUT /api/auth/change-password` → `auth.py` → `db.py`/SQL.
+1. Actor bấm *"Đăng xuất"*; `AuthContext` gọi `POST /api/auth/logout` kèm `Bearer <token>`.
+2. `get_current_user` giải mã JWT (`iss`, `aud`, `jti`, `sub`) và kiểm tra bản ghi chưa bị thu hồi, chưa hết hạn trong `dbo.AuthSessions`.
+3. `auth.logout` gọi `revoke_session(cursor, user_id, jti)` cập nhật `RevokedAt = SYSUTCDATETIME()`, ghi `AuditLogs("LOGOUT")`, `COMMIT`.
+4. Trả HTTP `200`; `AuthContext.clearSession()` xóa `localStorage` và chuyển về `/login`.
 
-1. User mở `/user/profile`; giao diện gọi `GET /api/auth/me` để hiển thị thông tin tài khoản.
-2. Khi đổi tên, gửi `{full_name}` tới `PUT /api/auth/profile`; backend lấy UserID từ JWT hiện tại, validate và cập nhật tên.
-3. Khi đổi mật khẩu, gửi mật khẩu hiện tại, mật khẩu mới và xác nhận tới `PUT /api/auth/change-password`.
-4. Backend xác minh mật khẩu hiện tại, kiểm tra quy tắc mới, cập nhật hash và thu hồi session theo chính sách hiện hành.
-5. UI hiển thị kết quả; không có chức năng đổi email hoặc xem/sửa hồ sơ bệnh nhân trong trang này.
+`alt [token sai/hết hạn/đã revoke] 401`.
 
-`alt [JWT hết hạn]` → `401`; payload sai → `422`; mật khẩu hiện tại không khớp → lỗi nghiệp vụ. Căn cứ: `frontend/src/SettingsView.jsx`, `backend/auth.py`.
+---
 
-## SD-05 — Phân tích ảnh cá nhân bằng MobileNetV2
+## SD-04 — Quản lý tài khoản cá nhân (`/api/auth/me`, `/profile`, `/change-password`)
 
-**Lifeline:** User → `UserLayout.jsx`/`AnalysisPage.jsx` → `POST /api/ai/predict` → `require_user_or_admin` → `predict_blood_cell` → Keras model/local checkpoint → private file store → `db.insert_analysis`/SQL.
+**Lifeline:** `Actor` → `SettingsView.jsx` → `FastAPI auth` → `SQL Server (Users, AuthSessions, Notifications, AuditLogs)`.
 
-1. User chọn một ảnh tế bào máu hợp lệ; giao diện gửi multipart chỉ gồm `file` tới `/api/ai/predict`.
-2. Backend lấy UserID từ JWT, áp dụng quota và kiểm tra ảnh; request không nhận lựa chọn/metadata hồ sơ.
-3. `validate_and_preprocess_image` kiểm tra format/MIME/bytes/side/pixel, EXIF transpose, RGB, resize `(224,224)`, `mobilenet_v2.preprocess_input`, expand batch.
-4. `load_mobilenetv2_model()` dùng checkpoint local; `predict_on_batch(tensor)` trả sigmoid.
-5. Backend lưu ảnh trong private store, tạo record với UserID từ session và các cột Patient nullable đặt NULL; `insert_analysis` ghi kết quả, audit ghi nhận thao tác.
-6. Trả nhãn, xác suất, history ID và assessment. Nếu persistence thất bại, file mới được dọn.
+1. Mở trang tài khoản: `GET /api/auth/me` trả thông tin user hiện tại.
+2. Cập nhật tên: `PUT /api/auth/profile` với `{full_name}` → cập nhật `dbo.Users.FullName, UpdatedAt` theo `UserID` từ JWT.
+3. Đổi mật khẩu: `PUT /api/auth/change-password` với `current_password`, `new_password`, `confirm_new_password`.
+4. Backend xác minh mật khẩu cũ, băm mật khẩu mới Argon2id, cập nhật `PasswordHash` (so sánh hash cũ chống race condition), gọi `revoke_user_sessions` thu hồi toàn bộ phiên cũ, tạo thông báo `PASSWORD_CHANGED` và nhật ký `CHANGE_CREDENTIAL`, `COMMIT`.
+5. Trả HTTP `200 {requires_sign_in: true}`; người dùng đăng nhập lại với mật khẩu mới.
 
-`alt [JWT sai/hết hạn]` → `401`; ảnh không hợp lệ/quá lớn → `400/413`; model unavailable → `503`; lỗi SQL → `500`. Kết quả cũ có PatientID/snapshot vẫn được giữ để đọc theo quyền owner; database không bị migration ở bước này. Căn cứ: `backend/main.py`, `backend/ai_inference.py`, `backend/db.py`.
+`alt [sai mật khẩu cũ / trùng mật khẩu cũ] 400`; `[xung đột đồng thời] 409`; `[JWT hết hạn] 401`.
 
-## SD-06 — Tạo và hiển thị Grad-CAM
+---
 
-**Lifeline:** User → `GradCAM.jsx` → `gradcamApi.createGradCAM` → `gradcam.create_gradcam` → `gradcam_service.generate_gradcam` → checkpoint/file store → `gradcam_repository`/SQL.
+## SD-05 — Phân tích ảnh tế bào máu bằng MobileNetV2 (`POST /api/ai/predict`)
 
-1. UI gửi `POST /api/gradcam/{analysis_id}`.
-2. Backend xác thực JWT, đọc analysis theo owner, xác thực file path.
-3. `opt [GradCAMResults cùng target layer/version đã tồn tại]`: trả metadata reused.
-4. `generate_gradcam(original_path,model,predicted_label)` tạo model gradient cho `Conv_1`, GradientTape, gradient pooled weights, ReLU/normalize heatmap, overlay; ghi file heatmap/overlay.
-5. Repository ghi `AnalysisID,ModelID,TargetClass,TargetLayer,HeatmapPath,OverlayPath,ProcessingTimeMs,AlgorithmVersion`; trả `{created,reused,...}`.
-6. UI gọi GET `/api/gradcam/{id}/image?kind=overlay`; backend kiểm tra owner/path; trả FileResponse `image/png` private no-store; frontend hiển thị blob.
+**Lifeline:** `User` → `AnalysisPage.jsx / UserLayout.jsx` → `FastAPI main.predict_ai_file` → `ai_inference` → `MobileNetV2 (.keras)` → `File Store` → `SQL Server (AIModels, AnalysisHistory, AuditLogs)`.
 
-`alt [không owner/path invalid/layer/model error]`: `404/422/503`; file không public. Căn cứ: `backend/gradcam.py:40`, `:131`, `:164`, `backend/gradcam_service.py:27`, `:53`, `backend/gradcam_repository.py:1`, `frontend/src/services/gradcamApi.js:1`.
+1. User chọn ảnh và bấm phân tích; frontend gửi `POST /api/ai/predict` (`multipart/form-data` chỉ chứa `file`).
+2. `predict_ai_file` kiểm tra `require_user_or_admin`, rate limit (`15 req/phút`), từ chối nếu có field metadata dư thừa (`422`), kiểm tra kích thước `≤ 10 MiB`.
+3. `ai_inference.predict_blood_cell` kiểm tra định dạng (`JPG/JPEG/PNG/WEBP`), kích thước (`≤ 4096 px`, `≤ 8,000,000 px`), chuẩn hóa EXIF, RGB, resize `(224, 224)`, `mobilenet_v2.preprocess_input`, gọi `predict_on_batch(tensor)`.
+4. `store_private_image` ghi ảnh PNG sạch vào `uploads/analysis/<uuid>.png`.
+5. `get_mobilenetv2_model_id()` lấy `ModelID`; `insert_analysis` lưu `dbo.AnalysisHistory` theo `UserID` (các cột `Patient*` để `NULL`); ghi `AuditLogs("AI_PREDICT")`.
+6. Trả HTTP `200` gồm nhãn dự đoán, xác suất hai lớp, `history_id`, `confidence`, `assessment`.
 
-## SD-07 — Tra cứu lịch sử phân tích
+`alt [ảnh không hợp lệ] 400/413`; `[thiếu checkpoint] 503`; `[lỗi SQL] 500 + xóa file ảnh vừa ghi`.
 
-**Lifeline:** User → `History.jsx` → `historyApi` → `main.get_history_api` → `db.get_history_page` → SQL.
+---
 
-1. UI gửi `GET /api/history?search&prediction&date_from&date_to&sort&page&page_size`.
-2. Backend validate sort/prediction/date range và lấy UserID từ JWT.
-3. `get_history_page(UserID, filters...)` chỉ truy vấn bản ghi thuộc tài khoản, với search theo mã phân tích; metadata Patient legacy không còn là bộ lọc.
-4. Route trả lịch sử phân trang; mở chi tiết/ảnh gọi `/api/history/{analysis_id}` và `/image`, lặp lại ownership check.
-5. Các bản ghi cũ giữ metadata trong DB để bảo toàn dữ liệu. API danh sách và chi tiết không trả các trường này; giao diện lịch sử mới không cung cấp thao tác quản lý hồ sơ.
+## SD-06 — Tạo và hiển thị Grad-CAM (`POST/GET /api/gradcam/{analysis_id}`)
 
-`alt [bad filter] 400`, `[không thuộc owner/không tồn tại] 404`. Căn cứ: `backend/main.py`, `backend/db.py`, `frontend/src/History.jsx`.
+**Lifeline:** `User` → `GradCAM.jsx` → `FastAPI gradcam` → `gradcam_service` → `gradcam_repository` → `File Store & SQL Server (GradCAMResults)`.
 
-## SD-08 — Gửi yêu cầu bác sĩ xem xét
+1. Frontend gửi `POST /api/gradcam/{analysis_id}`.
+2. Backend kiểm tra quyền sở hữu `AnalysisID` theo `UserID` và kiểm tra đường dẫn ảnh gốc an toàn.
+3. `opt [đã có bản ghi khớp Conv_1 / gradcam-v1 và file tồn tại]`: trả metadata với `reused=true`.
+4. `[chưa có]`: `generate_gradcam` tính gradient lớp `Conv_1` bằng `tf.GradientTape`, nội suy colormap, ghép ảnh overlay (`alpha=0.45`), ghi file vào `uploads/gradcam/` và lưu `dbo.GradCAMResults`.
+5. Frontend gọi `GET /api/gradcam/{analysis_id}/image?kind=overlay` kèm `Bearer`; backend kiểm tra containment và trả `FileResponse`.
 
-**Lifeline:** User → `UserDoctors.jsx`/`ReviewRequestForm.jsx` → `userReviewApi` → `user_portal.create_review_request` → SQL (`AnalysisHistory`,`DoctorProfiles`,`AnalysisShares`,`ReviewRequests`,`Notifications`,`AuditLogs`).
+`alt [không thuộc sở hữu / thiếu ảnh] 404`; `[lỗi thuật toán] 422/503`.
 
-1. `getEligibleDoctors(params)` gọi GET `/api/user/doctors`.
-2. User chọn bác sĩ + analysis, tick consent, gửi body `{analysis_id,doctor_id,title,description,additional_note,consent_shared}`.
-3. `POST /api/user/review-requests` → require User; validate consent, owner analysis, Doctor verified/active/eligible, duplicate-open constraints.
-4. Trong SQL transaction tạo `AnalysisShares` (active, share identity) và `ReviewRequests` PENDING; ghi notification/audit theo code; commit.
-5. Reply `201 {request_id,...}`; UI GET `/api/user/review-requests` refresh.
+---
 
-`alt [consent=false/analysis không thuộc/Doctor không đủ điều kiện/duplicate]`: reject `400/404/409`, không tạo request hợp lệ. Căn cứ: `backend/user_portal.py:44`, `:131`, `:253`, `frontend/src/services/userReviewApi.js:21`, `:33`.
+## SD-07 — Tra cứu lịch sử phân tích (`GET /api/history*`)
 
-## SD-09 — Doctor tiếp nhận và gửi phản hồi
+**Lifeline:** `User` → `History.jsx` → `FastAPI main` → `db.get_history_page / get_analysis_detail` → `SQL Server (AnalysisHistory, AIModels)`.
 
-**Lifeline:** Doctor → Doctor review UI → `doctorReviewApi` → `doctor.accept_doctor_review` → SQL ReviewRequests → `professional_reviews.create_draft/submit_professional_review` → SQL ReviewResponses/Notifications.
+1. Frontend gửi `GET /api/history?search&prediction&date_from&date_to&sort&page&page_size`.
+2. Backend kiểm tra hợp lệ `prediction`, `sort`, khoảng ngày và truy vấn theo `UserID` từ JWT (tìm kiếm theo `AnalysisID`, không trả dữ liệu bệnh nhân).
+3. Khi xem chi tiết: gọi `GET /api/history/{analysis_id}` và `GET /api/history/{analysis_id}/image` (kiểm tra ownership và path containment).
 
-1. GET `/api/doctor/reviews` với Bearer → dependency `require_verified_doctor`, scope DoctorID.
-2. Doctor xem detail/ảnh shared qua GET `/api/doctor/reviews/{id}` và `/image/{kind}`.
-3. PATCH `/accept` hoặc `/reject` → `_decide_doctor_review`; lock/validate đúng Doctor/status/share; đổi status; commit + notify.
-4. `opt [Doctor tạo phản hồi]`: POST `/api/doctor/reviews/{id}/professional-review/draft` body `ReviewDraft` → INSERT draft; PUT draft nếu sửa.
-5. POST `/professional-review/submit` → kiểm tra nội dung → mark SENT/SentAt, update request COMPLETED/CompletedAt theo code, notification/audit → commit.
-6. User đọc GET `/api/user/review-requests/{id}/professional-review`.
+`alt [tham số sai] 400`; `[không thuộc UserID] 404`.
 
-`alt [Doctor chưa VERIFIED/share revoked/wrong owner] 403/404`; `[request state changed] 409`; `[invalid review] 422`. Căn cứ: `backend/doctor.py:233`, `:368`, `:403`, `:411`; `backend/professional_reviews.py:175`, `:188`, `:205`, `:221`, `:253`.
+---
 
-## SD-10 — Trao đổi tin nhắn
+## SD-08 — Gửi yêu cầu bác sĩ xem xét (`POST /api/user/review-requests`)
 
-**Lifeline:** User/Doctor → `MessagingPage.jsx` → `messagingApi` → `consultation_router` → `access/send_message/mark_read` → SQL ConsultationMessages/Notifications/AuditLogs.
+**Lifeline:** `User` → `UserDoctors.jsx / ReviewRequestForm.jsx` → `FastAPI user_portal` → `SQL Server (AnalysisHistory, DoctorProfiles, AnalysisShares, ReviewRequests, Notifications, AuditLogs)`.
 
-1. GET `/api/{role}/consultations` hoặc `/unread` lấy conversation đã đủ eligibility.
-2. GET `/{request_id}/messages?before_id&limit` → access guard → rows → reply items/next_before_id.
-3. POST `/{request_id}/messages` body `{client_message_id:UUID,content}` → lock request → xác thực pair/eligibility.
-4. `[idempotency match]` reply message/replayed=true HTTP 200; `[new ID]` insert ConsultationMessages + NEW_MESSAGE Notification + AuditLog; commit → 201.
-5. PATCH `/{request_id}/read?through_id` → update IsRead/ReadAt; nếu không còn unread thì mark notification đọc.
-6. UI cập nhật danh sách/tin nhắn/unread count; frontend có polling loop theo hook `useMessagingPoll`.
+1. `GET /api/user/doctors` lấy danh sách bác sĩ đủ điều kiện (`VERIFIED`, `IsActive=1`, phù hợp chế độ).
+2. User chọn ca phân tích, bác sĩ, xác nhận đồng ý chia sẻ (`consent_shared=true`) và gửi `POST /api/user/review-requests`.
+3. Backend kiểm tra quyền sở hữu ca phân tích, kiểm tra bác sĩ hợp lệ, khóa chống trùng yêu cầu đang mở (`UX_ReviewRequests_Open`).
+4. Trong transaction: INSERT `dbo.AnalysisShares` (`IsActive=1`), INSERT `dbo.ReviewRequests` (`Status='PENDING', IsOpen=1`), tạo `Notifications` (`REVIEW_REQUEST`) cho bác sĩ và ghi `AuditLogs`, `COMMIT`.
+5. Trả HTTP `201 {request_id}`.
 
-`alt [wrong participant/share/verified] 404/403`, `[same client ID with different content] 409`, `[rate quota] 429`. Căn cứ: `backend/messaging.py:103`, `:180`, `:196`, `:236`, `:259`; `frontend/src/services/messagingApi.js`.
+`alt [thiếu consent / bác sĩ không hợp lệ] 400/404`; `[đã có yêu cầu mở trùng] 409`.
 
-## SD-11 — Hỏi Gemini AI giáo dục
+---
 
-**Lifeline:** User → `AIChat.jsx` → `/api/chat` → `ai_chat.send_chat` → allowlist/policy → Gemini GenAI SDK (external) → SQL ChatSessions/ChatMessages.
+## SD-09 — Bác sĩ tiếp nhận và gửi phản hồi chuyên môn (`/api/doctor/reviews*`)
 
-1. User nhập question và explicit consent; UI gửi `ChatRequest(question,session_id?,share_analysis?,consent_to_gemini)`.
-2. Backend kiểm tra API key, consent, identifier regex, rate limit; `educational_prompt(question)` match một chủ đề và trả canned prompt.
-3. `alt [không map topic]`: `400`, không gọi SDK. `alt [không consent/key/PII]`: reject trước provider.
-4. `[topic hợp lệ]`: backend gửi `SYSTEM_PROMPT + canned educational prompt` qua `genai.Client(...).models.generate_content(model=GEMINI_MODEL,contents=...,config=...)`; call sync, timeout HTTP client 45s.
-5. SDK reply text; route lưu session/message user+assistant; trả `{answer,session_id,...}`.
-6. `alt [429/timeout/401-403/404/503/provider error]`: `_gemini_error` map status; không hiển thị key.
+**Lifeline:** `Doctor` → `DoctorReviewDetail.jsx` → `FastAPI doctor / professional_reviews` → `require_verified_doctor` → `SQL Server (ReviewRequests, ReviewResponses, AnalysisShares, Notifications, AuditLogs)`.
 
-`share_analysis` DTO không được thêm vào provider contents. Không gửi ảnh/PII/result. Gemini line is an actual integration, but online service NOT TESTED in 21.4.5; test is mock only. Căn cứ: `backend/ai_chat.py:34`, `:98`, `:106`, `:180`, `:194`, `:118`; `frontend/src/AIChat.jsx`.
+1. `GET /api/doctor/reviews` lấy danh sách yêu cầu gắn với `DoctorID` sau khi qua `require_verified_doctor`.
+2. Doctor xem chi tiết (`GET .../reviews/{id}`) và ảnh chia sẻ (`GET .../image/{kind}`).
+3. Doctor bấm tiếp nhận (`PATCH .../accept` → `IN_REVIEW`, `AcceptedAt`, thông báo `REVIEW_ACCEPTED`) hoặc từ chối (`PATCH .../reject` → `REJECTED`, `IsOpen=0`, thông báo `REVIEW_REJECTED`).
+4. `opt [soạn nháp]`: `POST/PUT .../professional-review/draft` lưu `dbo.ReviewResponses` với `ResponseStatus='DRAFT'`.
+5. Gửi chính thức: `POST .../professional-review/submit` chuyển `ResponseStatus='SENT'`, `SentAt`, cập nhật `ReviewRequests.Status='COMPLETED'`, `IsOpen=0`, `CompletedAt`, gửi `REVIEW_COMPLETED` cho User, `COMMIT`.
+6. User đọc kết quả qua `GET /api/user/review-requests/{id}/professional-review`.
 
-## SD-12 — Xuất báo cáo
+`alt [chưa VERIFIED / tài khoản demo trên non-DEMO] 403`; `[share thu hồi / sai bác sĩ] 404`; `[trạng thái xung đột] 409`.
 
-**Lifeline:** User → History/Statistics UI → `historyApi`/`statisticsApi` → `reports.export_*` → `db/statistics` → `excel_service`/`pdf_service` → HTTP response.
+---
 
-1. Actor chọn định dạng và filter; frontend gọi GET `/api/reports/history/excel|csv`, `/statistics/pdf|excel`, `/statistics/advanced/excel|csv` hoặc `/analysis/{id}/pdf`.
-2. Backend kiểm tra Bearer, validate filters, query theo UserID.
-3. `alt [PDF]` `create_analysis_pdf`/`create_statistics_pdf` → ReportLab; `[Excel]` build workbook với openpyxl; `[CSV]` serialize/escape formula prefix.
-4. Reply attachment content + Content-Disposition/media type; browser tải hoặc tạo blob preview.
-5. SQL chỉ đọc dữ liệu report; export audit nếu endpoint gọi `write_audit_log`.
+## SD-10 — Trao đổi tin nhắn tư vấn (`/api/{user,doctor}/consultations/*`)
 
-`alt [filter/path ownership/data error]`: 400/404/500. Căn cứ: `backend/reports.py:30`, `:123`, `:268`, `:310`, `:372`, `backend/pdf_service.py:222`, `:848`, `backend/excel_service.py`.
+**Lifeline:** `User/Doctor` → `MessagingPage.jsx` → `FastAPI messaging` → `SQL Server (ConsultationMessages, ReviewRequests, AnalysisShares, Notifications, AuditLogs)`.
 
-## SD-13 — Admin quản lý tài khoản
+1. `GET /api/{role}/consultations` và `GET .../{request_id}/messages?before_id&limit`.
+2. Gửi tin nhắn: `POST .../{request_id}/messages` với `{client_message_id, content}`.
+3. Backend khóa request, xác minh participant (`UserID` hoặc `DoctorID` đã xác minh) và `AnalysisShares` còn hiệu lực.
+4. `alt [trùng ClientMessageID và nội dung]`: trả HTTP `200` (idempotent replay); `[trùng ClientMessageID khác nội dung]`: `409`; `[tin mới]`: INSERT `dbo.ConsultationMessages`, tạo `NEW_MESSAGE` notification, ghi `AuditLogs`, `COMMIT` → HTTP `201`.
+5. `PATCH .../{request_id}/read` cập nhật `IsRead=1, ReadAt`.
 
-**Lifeline:** Admin → AdminUsers.jsx/Admin API → `admin.patch_admin_user_status|role` → security dependency → SQL Users/AuthSessions/Notifications/AuditLogs.
+---
 
-1. GET `/api/admin/users`/`/{user_id}` tìm và xem chi tiết.
-2. PATCH `/api/admin/users/{id}/status` body `{is_active}` hoặc `/role` body `{role}`.
-3. Admin dependency xác nhận role; trong transaction `lock_account_change` re-read/lock actor Admin và target.
-4. `[target Admin cuối bị khóa]`/`[actor tự khóa/tự hạ role]` trả 409, rollback.
-5. Nếu thay đổi hợp lệ, UPDATE Users; lock account revoke `AuthSessions`; ghi notification/audit; COMMIT.
-6. Reply message/status; UI refresh.
+## SD-11 — Hỏi trợ lý AI giáo dục (`POST /api/chat`)
 
-Căn cứ: `backend/admin.py:172`, `:190`, `:247`, `frontend/src/services/adminApi.js:154`.
+**Lifeline:** `User` → `AIChat.jsx` → `FastAPI ai_chat.send_chat` → `Gemini Developer API` → `SQL Server (ChatSessions, ChatMessages)`.
 
-## SD-14 — Admin xét duyệt hồ sơ Doctor
+1. User chọn chủ đề gợi ý và xác nhận `consent_to_gemini=true`, gửi `POST /api/chat`.
+2. Backend kiểm tra quota (`12/phút`), `GEMINI_API_KEY`, `consent_to_gemini`, bộ lọc `PATIENT_IDENTIFIER` (chặn email/SĐT/CCCD/mã BN) và ánh xạ sang câu prompt chuẩn trong `TOPICS`.
+3. Gọi đồng bộ `genai.Client(...).models.generate_content(model=GEMINI_MODEL, contents=...)` với `SYSTEM_PROMPT` + prompt chuẩn (không gửi ảnh, kết quả phân tích hay PII).
+4. Lưu `ChatSessions` và `ChatMessages` (cặp `user` / `assistant`), trả `{answer, session_id}`.
 
-**Lifeline:** Admin → AdminDoctors.jsx → `adminDoctorApi.verifyAdminDoctor` → `admin_doctors.verify_doctor/process_doctor_decision` → SQL Users/DoctorProfiles/Notifications/AuditLogs.
+`alt [thiếu key] 503`; `[không đồng ý / ngoài allowlist / chứa PII] 400`; `[quota/timeout/lỗi provider] 429/504/502`. *(Gemini API trực tuyến chưa kiểm thử thực tế, mới kiểm thử bằng mock).*
 
-1. GET `/api/admin/doctors` rồi GET `/{doctor_id}` trả profile + `revision`.
-2. Admin chọn action; verify gửi `{credentials_checked:true,revision,note}`, reject/revoke gửi note.
-3. POST `/api/admin/doctors/{id}/verify|reject|revoke` → require_admin.
-4. `process_doctor_decision`: lock/recheck Admin actor; đọc Doctor/user/profile; validate role, state, self-review, active.
-5. `alt [verify real profile]`: cần `credentials_checked`, note, revision khớp, trường profile bắt buộc; `alt [reject/revoke]`: note bắt buộc.
-6. Update DoctorProfiles status/verified metadata; notification + AuditLogs; COMMIT.
-7. Reply decision/status/is_demo; React làm mới trang Doctor.
+---
 
-`alt [stale revision/state/required field]`: 409; thiếu note/check `400`; sai actor `403`. Căn cứ: `backend/admin_doctors.py:32`, `:267`, `:515`, `:535`, `:553`; `frontend/src/services/adminDoctorApi.js:16`.
+## SD-12 — Xuất báo cáo (`/api/reports/*`)
 
-## SD-15 — Xem/đánh giá mô hình AI
+**Lifeline:** `User` → `History.jsx / StatisticsPage.jsx` → `FastAPI reports` → `db / statistics` → `pdf_service / excel_service` → `HTTP File Response`.
 
-**Lifeline:** User/Admin → `ModelEvaluation.jsx` → `modelEvaluationApi` → `model_evaluation.latest_evaluation` → JSON evaluation report + SQL ModelEvaluations → chart file store.
+1. User chọn xuất Excel, CSV hoặc PDF.
+2. Backend xác thực JWT, kiểm tra bộ lọc và truy vấn dữ liệu theo `UserID`.
+3. `alt [PDF]`: `pdf_service` tạo PDF bằng ReportLab; `[Excel]`: `excel_service` tạo workbook `.xlsx` bằng OpenPyXL; `[CSV]`: xuất UTF-8 BOM kèm escape tiền tố chống formula injection.
+4. Trả nội dung nhị phân với `Content-Disposition: attachment` (hoặc inline preview cho PDF).
 
-1. GET `/api/ai/model-info` trả checkpoint/model readiness; GET `/api/model-evaluation/latest` trả latest report.
-2. `latest_evaluation`: load `mobilenetv2_deep_evaluation.json`; map metrics và bỏ absolute path/sample_grid; INSERT snapshot `ModelEvaluations`; trả `evaluation_id`.
-3. UI gọi GET `/history`, `/{id}`, `/charts/{kind}`; backend xóa chart_directory/configuration_json khỏi response; serve chart nằm dưới `CHART_ROOT`.
-4. Reply JSON/PNG; không kích hoạt training.
+---
 
-`alt [report/evaluation/chart absent] 404`; `latest` có thể trả `evaluation_id=null` nếu insert snapshot lỗi nhưng report đọc được. Căn cứ: `backend/model_evaluation.py:28`, `:66`, `:82`, `:90`, `:103`; `frontend/src/services/modelEvaluationApi.js`.
+## SD-13 — Admin quản lý tài khoản (`/api/admin/users*`)
 
-## Thứ tự Lifeline và tên lớp
+**Lifeline:** `Admin` → `AdminUsers.jsx` → `FastAPI admin` → `SQL Server (Users, AuthSessions, Notifications, AuditLogs)`.
 
-Không tạo `AnalysisController`, `UserService` hay ORM entity như thể có trong code. Trong StarUML có thể dùng lifeline module/function names ở bảng trên; `SQL Server`/`Gemini API` là lifeline hệ thống ở Sequence Diagram (không phải Actor của Use Case, trừ Gemini ngoài ranh giới). Boundary/Control/Entity chỉ là stereotype vẽ.
+1. `GET /api/admin/users` / `/{user_id}` xem danh sách và chi tiết tài khoản.
+2. `PATCH /api/admin/users/{id}/status` (`{is_active}`) hoặc `PATCH .../role` (`{role}`).
+3. Trong transaction (`lock_account_change`), backend kiểm tra lại actor Admin, chặn tự khóa/tự hạ quyền và chặn khóa tài khoản Admin active cuối cùng (`409`).
+4. Cập nhật `dbo.Users`; nếu khóa tài khoản hoặc đổi quyền, gọi `revoke_user_sessions` thu hồi `AuthSessions`; ghi `ACCOUNT_CHANGED`, `ADMIN_ACCOUNT_CHANGED` và `AuditLogs`; `COMMIT`.
+
+---
+
+## SD-14 — Admin xét duyệt hồ sơ bác sĩ (`/api/admin/doctors*`)
+
+**Lifeline:** `Admin` → `AdminDoctors.jsx` → `FastAPI admin_doctors` → `SQL Server (Users, DoctorProfiles, Notifications, AuditLogs)`.
+
+1. `GET /api/admin/doctors/{doctor_id}` trả thông tin hồ sơ kèm `revision` (hash/timestamp chống ghi đè).
+2. Admin gửi `POST /api/admin/doctors/{id}/verify` (với `credentials_checked`, `revision`, `note`), hoặc `reject`/`revoke` (bắt buộc `note`).
+3. Backend khóa dòng `DoctorProfiles`, xác minh không tự duyệt hồ sơ bản thân, đối chiếu `revision` và trạng thái chuyển đổi hợp lệ (`PENDING → VERIFIED/REJECTED`, `VERIFIED → REVOKED`).
+4. Cập nhật `VerificationStatus`, `VerifiedBy`, `VerifiedAt`, `VerificationNote`, ghi `Notifications` (`DOCTOR_VERIFIED` hoặc tương ứng) và `AuditLogs`, `COMMIT`.
+
+`alt [revision cũ / trạng thái xung đột] 409`; `[thiếu ghi chú / kiểm tra] 400`.
+
+---
+
+## SD-15 — Xem thông tin & đánh giá mô hình AI (`/api/ai/model-info`, `/api/model-evaluation/*`)
+
+**Lifeline:** `User/Admin` → `ModelEvaluation.jsx` → `FastAPI model_evaluation` → `JSON Outputs & Chart Files` → `SQL Server (AIModels, ModelEvaluations)`.
+
+1. `GET /api/ai/model-info` đọc `mobilenetv2_test_report.json` và trạng thái checkpoint.
+2. `GET /api/model-evaluation/latest` đọc `mobilenetv2_deep_evaluation.json`, loại bỏ đường dẫn tuyệt đối nội bộ, tra cứu metadata tương ứng trong `dbo.ModelEvaluations` (không kích hoạt huấn luyện).
+3. `GET /api/model-evaluation/charts/{kind}` phục vụ file PNG trong `ai_training/outputs/model_evaluation_charts/`.
+
+---
+
+## SD-16 — Quên mật khẩu và đặt lại mật khẩu qua OTP (`/api/auth/password-reset/*`)
+
+**Lifeline:** `User/Doctor/Admin (chưa đăng nhập)` → `PasswordRecovery (App.jsx)` → `FastAPI password_reset` → `SQL Server (Users, PasswordResetTokens, AuthSessions, Notifications, AuditLogs)` → `SMTP Mail Server (tùy chọn)`.
+
+1. Người dùng bấm *"Quên mật khẩu?"* từ `/login` hoặc mở `/forgot-password`; `AppRouter` giữ route `/forgot-password` và hiển thị `PasswordRecovery` (Bước 1/3).
+2. Người dùng nhập email → gửi `POST /api/auth/password-reset/request` (`EmailRequest`).
+3. `password_reset.request_reset` kiểm tra `_smtp_config()` (fail-closed `503` nếu `PASSWORD_RESET_EMAIL_MODE != "smtp"` hoặc thiếu `SMTP_HOST`/`SMTP_FROM`), kiểm tra `requests_by_ip` (`10/giờ`) và `requests_by_email` (`3/giờ`).
+4. `opt [tìm thấy User active]`: khóa dòng User, đặt `UsedAt` cho các OTP cũ chưa dùng, sinh OTP 6 chữ số (`secrets.randbelow`), tính `digest(otp)` bằng **HMAC-SHA256**, INSERT `dbo.PasswordResetTokens` (`ExpiresAt = +5 phút`), `COMMIT`, rồi gọi `otp_sender(email, otp)` (`send_otp_smtp` qua STARTTLS/SSL). Nếu gửi SMTP lỗi, cập nhật `UsedAt` cho bản ghi vừa tạo và trả `503`.
+5. Trả HTTP `200 {message chung, expires_in: 300}`. Giao diện chuyển sang Bước 2/3, chạy đếm ngược hiệu lực OTP (`05:00`) và cooldown gửi lại (`60s`).
+6. `opt [người dùng bấm Gửi lại mã]`: gửi `POST /api/auth/password-reset/resend` (dùng lại quy trình bước 3–5).
+7. Người dùng nhập 6 chữ số OTP → gửi `POST /api/auth/password-reset/verify` (`VerifyRequest`).
+8. `password_reset.verify` kiểm tra `validations_by_ip` (`20/giờ`) và `validations_by_email` (`15/giờ`), khóa dòng OTP mới nhất chưa dùng:
+   - `alt [không tồn tại / Attempts >= 5 / hết hạn]`: đánh dấu `UsedAt`, `COMMIT`, trả `400`.
+   - `alt [sai HMAC OTP]`: tăng `Attempts + 1` (tự đánh dấu `UsedAt` khi đạt `5`), `COMMIT`, trả `400`.
+   - `[đúng OTP]`: sinh `reset_token` (`secrets.token_urlsafe(48)`), đặt `UsedAt=SYSUTCDATETIME()`, lưu `ResetTokenHash = digest(reset_token)` và `ResetTokenExpiresAt = +10 phút`, `COMMIT`, trả HTTP `200 {reset_token, expires_in: 600}`.
+9. Giao diện chuyển Bước 3/3; người dùng nhập mật khẩu mới & xác nhận → gửi `POST /api/auth/password-reset/reset` (`ResetRequest`).
+10. `password_reset.reset` kiểm tra `resets_by_ip` (`10/giờ`), kiểm tra khớp mật khẩu và không chỉ gồm khoảng trắng, tìm bản ghi khớp `ResetTokenHash` còn hạn.
+11. Băm mật khẩu mới bằng **Argon2id**, cập nhật `dbo.Users.PasswordHash, UpdatedAt`, xóa `ResetTokenHash` và vô hiệu hóa mọi token đặt lại còn lại của `UserID`, gọi `revoke_user_sessions` thu hồi toàn bộ `dbo.AuthSessions`, ghi `Notifications` (`PASSWORD_CHANGED`) và `AuditLogs` (`PASSWORD_RESET`), `COMMIT`.
+12. Trả HTTP `200`; giao diện hiển thị thông báo thành công và chuyển hướng về `/login`.
+
+*(Không có OTP, reset token hoặc mật khẩu nào được ghi ra console/log).*
+
+---
+
+## SD-17 — Admin giám sát vận hành chỉ đọc (`/api/admin/operations/*`)
+
+**Lifeline:** `Admin` → `AdminOperations.jsx` → `FastAPI admin_operations` → `require_admin` → `SQL Server`.
+
+1. Admin chọn một trong 6 mục mở rộng (`Ca phân tích AI`, `Yêu cầu xem xét`, `Kết quả chia sẻ`, `Hoạt động hỏi đáp`, `Mô hình AI`, `Thống kê & báo cáo`).
+2. `AdminOperations.jsx` gửi `GET /api/admin/operations/{analyses|review-requests|shares|chat-activity|models}` (hoặc `GET /api/admin/dashboard` cho mục Thống kê & báo cáo).
+3. `require_admin` xác thực JWT và quyền `Admin`.
+4. Router chạy truy vấn `SELECT` phân trang/lọc chỉ đọc trên `AnalysisHistory`, `ReviewRequests`, `AnalysisShares`, `ConsultationMessages`, `AIModels`, `ModelEvaluations`:
+   - `analyses` không trả `ImagePath` hay file ảnh.
+   - `review-requests` không trả nội dung `ReviewResponses`.
+   - `chat-activity` chỉ tổng hợp `COUNT_BIG(MessageID)` và `MAX(CreatedAt)`, tuyệt đối không đọc `MessageContent`.
+5. Trả JSON danh sách và tổng số bản ghi cho bảng quản trị (hoặc xuất CSV tổng hợp ở mục Thống kê & báo cáo).

@@ -48,6 +48,7 @@ Danh sách mong đợi:
 - ModelEvaluations
 - Notifications
 - dbo.Patients (legacy schema/data; không có API quản lý đang hoạt động)
+- PasswordResetTokens
 - ReviewRequests
 - ReviewResponses
 - Users
@@ -75,9 +76,20 @@ DB_PASSWORD=
 JWT_SECRET_KEY=
 GEMINI_API_KEY=
 GEMINI_MODEL=gemini-3.5-flash-lite
+PASSWORD_RESET_EMAIL_MODE=
+PASSWORD_RESET_HMAC_KEY=
+SMTP_HOST=
+SMTP_PORT=587
+SMTP_FROM=
+SMTP_USERNAME=
+SMTP_PASSWORD=
+SMTP_STARTTLS=true
+SMTP_USE_SSL=false
 ```
 
-Không commit `.env`, không dùng mật khẩu thật trong tài liệu và không chia sẻ JWT secret.
+Không commit `.env`, không dùng mật khẩu thật trong tài liệu và không chia sẻ JWT secret, HMAC key hoặc SMTP App Password.
+
+> **Lưu ý về cấu hình Quên mật khẩu (SMTP):** Nếu để trống `PASSWORD_RESET_EMAIL_MODE` / `SMTP_HOST` / `SMTP_FROM`, các endpoint `/api/auth/password-reset/request` và `/resend` từ chối an toàn (HTTP `503`) và không in OTP ra console. Khi muốn bật Gmail SMTP thật, đặt `PASSWORD_RESET_EMAIL_MODE=smtp`, `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=587`, `SMTP_STARTTLS=true`, `SMTP_USE_SSL=false` kèm địa chỉ email và App Password. Chức năng gửi Gmail SMTP thật chưa được kiểm thử trực tuyến trong đợt bàn giao này (chỉ kiểm thử mock + DB/API fixture trên `MalariaAI_DB_DEMO`).
 
 `DB_USER` là SQL login; user trong database được ánh xạ tên `malaria_backend_runtime` theo `database/README.md`. Điền mật khẩu login SQL riêng của bản cài và khóa JWT ngẫu nhiên tối thiểu 32 ký tự trước khi chạy. Giá trị trống chỉ là chỗ điền trong mẫu. Không có tài khoản demo hoặc Admin mặc định. User/Doctor có thể đăng ký từ giao diện; tài khoản Admin phải được cấp theo quy trình quản trị có xác minh chủ sở hữu, không dùng thông tin đăng nhập của chủ dự án.
 
@@ -248,5 +260,10 @@ MALARIA VISION AI là công cụ hỗ trợ nghiên cứu và giáo dục. Khôn
 Gói mã nguồn không gồm dataset, ảnh tế bào mẫu, biểu đồ đánh giá, pretrained weights, checkpoint, ảnh tải lên, database backup, `.env` hoặc dữ liệu DPAPI. Không xóa các artifact gốc khỏi workspace; chỉ quản lý chúng ngoài gói bàn giao. Không lấy artifact từ cache cá nhân hoặc nguồn ngoài để thay thế.
 
 Quyền sử dụng dataset, ảnh, pretrained weights, checkpoint, biểu đồ và inference cần được xác nhận riêng. Citation không cấp quyền phân phối. `THIRD_PARTY_NOTICES.md` và `SBOM.spdx.json` giữ nguyên trạng thái `NOASSERTION` ở những mục chưa đủ bằng chứng; repository không tự cấp giấy phép mới.
+
+- **Phân biệt Database:**
+  - `MalariaAI_DB` (chính): 16 bảng nghiệp vụ / 179 cột (`+ dbo.sysdiagrams`), sử dụng DPAPI (`backend/.env.sql-runtime.dpapi`), không chạy script cài đặt/migration từ workspace này.
+  - `MalariaAI_DB_DEMO` (Demo cô lập): chạy qua `backend/demo_app.py` + `.demo/.env` (`malaria_demo_app`), đã có `dbo.PasswordResetTokens` (17 bảng / 188 cột).
+  - `MalariaAI_Package` (bản cài mới): tạo mới từ `init_local.sql`, `schema.sql` (17 bảng / 188 cột) và `runtime.sql` (100 quyền cho `malaria_backend_role`).
 
 Bản cài mới chỉ dùng database rỗng, tách biệt tên `MalariaAI_Package` theo hướng dẫn ở trên. Không chạy script cài đặt, schema, migration hoặc kiểm thử ghi dữ liệu trên `MalariaAI_DB`. Hướng dẫn này dành cho cài đặt cục bộ; không mô tả hay xác nhận một bản triển khai trực tuyến.

@@ -1,7 +1,7 @@
 import { lazy, Suspense, useState } from "react";
 import {
   Activity, ArrowLeft, BarChart3, Database, RefreshCw, ShieldCheck,
-  UserCheck, Users, LockKeyhole, Server, BrainCircuit, Bot, FolderOpen,
+  UserCheck, Users, LockKeyhole, Server, BrainCircuit, Bot, FolderOpen, Share2,
 } from "lucide-react";
 import { Bar, BarChart as ActivityBarChart, CartesianGrid, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { useAdminData } from "./useAdminData.js";
@@ -218,6 +218,9 @@ export default function AdminDashboard({
               <article><div className="admin-stat-icon green"><Activity size={21} /></div><div><span>Đang hoạt động</span><strong>{accountData.active}</strong></div></article>
               <article><div className="admin-stat-icon red"><LockKeyhole size={21} /></div><div><span>Đã khóa</span><strong>{accountData.inactive}</strong></div></article>
               <article><div className="admin-stat-icon navy"><UserCheck size={21} /></div><div><span>Bác sĩ</span><strong>{accountData.doctor}</strong></div></article>
+              <article><div className="admin-stat-icon blue"><Activity size={21} /></div><div><span>Ca phân tích</span><strong>{data.analyses.total}</strong></div></article>
+              <article><div className="admin-stat-icon red"><LockKeyhole size={21} /></div><div><span>Yêu cầu quá hạn</span><strong>{data.overdue_review_requests ?? 0}</strong></div></article>
+              <article><div className="admin-stat-icon teal"><Share2 size={21} /></div><div><span>Kết quả chia sẻ</span><strong>{data.share_count ?? 0}</strong></div></article>
             </div>
 
             <div className="admin-content-grid">

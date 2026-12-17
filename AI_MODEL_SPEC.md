@@ -38,7 +38,7 @@ Model mặc định cấu hình: `gemini-3.5-flash-lite`; loại API: Gemini Dev
 
 ## Ranh giới kết luận
 
-Không huấn luyện model, thay checkpoint, gọi Gemini thật hay suy rộng các chỉ số dataset thành hiệu quả sử dụng lâm sàng. Xem [TESTING_SUMMARY.md](TESTING_SUMMARY.md) và báo cáo nghiệm thu 21.4.5 về bằng chứng runtime.
+Không huấn luyện lại model, không thay checkpoint, không gọi Gemini API thật hay Gmail SMTP thật trong quá trình kiểm thử bàn giao, và không suy rộng các chỉ số dataset thành hiệu quả sử dụng lâm sàng. Xem [TESTING_SUMMARY.md](TESTING_SUMMARY.md) và [FINAL_RELEASE_REVIEW_REPORT.md](FINAL_RELEASE_REVIEW_REPORT.md) về bằng chứng kiểm thử hiện hành.
 
 ## Ghi dữ liệu và đánh giá trong 21.5.1B–C
 

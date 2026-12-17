@@ -28,6 +28,16 @@
   text-overflow: ellipsis;
 }
 
+.shared-sidebar .sidebar-nav-group-title {
+  margin: 16px 12px 5px;
+  padding: 0 10px;
+  color: #87a0ad;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: .12em;
+}
+.shared-sidebar .sidebar-nav-group-title:first-child { margin-top: 4px; }
+
 .shared-sidebar .nav-item-badge {
   font-size: 10px;
   font-weight: 700;

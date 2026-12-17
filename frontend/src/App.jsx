@@ -1,7 +1,8 @@
-import { lazy, Suspense, useCallback, useEffect, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowRight,
   BrainCircuit,
+  Clock,
   Database,
   Eye,
   EyeOff,
@@ -263,6 +264,7 @@ function AuthScreen({ initialMode = "login", onNavigate, sessionExpired, onSessi
                   required
                 />
               </div>
+              {authMode === "login" && <div className="forgot-link-row"><button type="button" className="forgot-link" onClick={() => onNavigate("/forgot-password")}>Quên mật khẩu?</button></div>}
             </div>
 
             {authMode === "register" && (
@@ -372,6 +374,348 @@ function AuthScreen({ initialMode = "login", onNavigate, sessionExpired, onSessi
   );
 }
 
+function formatCountdown(seconds) {
+  const safe = Math.max(0, Number(seconds) || 0);
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${String(mins).padStart(2, "0")}:${String(secs).padStart(2, "0")}`;
+}
+
+function formatRecoveryError(data) {
+  if (typeof data?.detail === "string" && data.detail.trim()) {
+    return data.detail;
+  }
+  if (Array.isArray(data?.detail) && data.detail.length > 0) {
+    const first = data.detail[0];
+    const loc = Array.isArray(first?.loc) ? first.loc.join(".") : "";
+    if (loc.includes("email")) return "Địa chỉ email không hợp lệ.";
+    if (loc.includes("otp")) return "Mã xác thực phải gồm đúng 6 chữ số.";
+    if (loc.includes("password")) return "Mật khẩu phải có từ 8 đến 128 ký tự.";
+    if (loc.includes("reset_token")) return "Phiên đặt lại mật khẩu không hợp lệ hoặc đã hết hạn.";
+    return "Dữ liệu nhập chưa hợp lệ. Vui lòng kiểm tra lại.";
+  }
+  return "Không thể xử lý yêu cầu.";
+}
+
+function PasswordRecovery({ onNavigate }) {
+  const [step, setStep] = useState(1);
+  const [email, setEmail] = useState("");
+  const [otp, setOtp] = useState("");
+  const [token, setToken] = useState("");
+  const [password, setPassword] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [show, setShow] = useState(false);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [completed, setCompleted] = useState(false);
+  const [resendIn, setResendIn] = useState(0);
+  const [otpExpiresIn, setOtpExpiresIn] = useState(0);
+  const redirectTimerRef = useRef(null);
+
+  useEffect(() => {
+    return () => {
+      if (redirectTimerRef.current) {
+        clearTimeout(redirectTimerRef.current);
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (resendIn <= 0) return;
+    const timer = setTimeout(() => setResendIn((prev) => Math.max(0, prev - 1)), 1000);
+    return () => clearTimeout(timer);
+  }, [resendIn]);
+
+  useEffect(() => {
+    if (step !== 2 || otpExpiresIn <= 0) return;
+    const timer = setTimeout(() => setOtpExpiresIn((prev) => Math.max(0, prev - 1)), 1000);
+    return () => clearTimeout(timer);
+  }, [step, otpExpiresIn]);
+
+  const call = async (action, body) => {
+    let response;
+    try {
+      response = await fetch(`${API_BASE}/api/auth/password-reset/${action}`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+    } catch {
+      throw new Error("Không thể kết nối đến máy chủ xác thực.");
+    }
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new Error(formatRecoveryError(data));
+    }
+    return data;
+  };
+
+  const run = async (event, action) => {
+    event.preventDefault();
+    if (busy || completed) return;
+
+    const cleanEmail = email.trim();
+    if (action === "request" || action === "resend") {
+      if (!cleanEmail) {
+        setError("Vui lòng nhập địa chỉ email đã đăng ký.");
+        return;
+      }
+    }
+    if (action === "verify") {
+      if (otpExpiresIn <= 0) {
+        setError("Mã xác thực đã hết hạn. Vui lòng nhấn \"Gửi lại mã\" để nhận mã mới.");
+        return;
+      }
+      if (!/^[0-9]{6}$/.test(otp)) {
+        setError("Vui lòng nhập đủ 6 chữ số của mã xác thực.");
+        return;
+      }
+    }
+    if (action === "reset") {
+      if (!password.trim()) {
+        setError("Mật khẩu không được chỉ gồm khoảng trắng.");
+        return;
+      }
+      if (password.length < 8) {
+        setError("Mật khẩu mới phải có ít nhất 8 ký tự.");
+        return;
+      }
+      if (password !== confirm) {
+        setError("Mật khẩu xác nhận không khớp.");
+        return;
+      }
+    }
+
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      if (action === "request" || action === "resend") {
+        const result = await call(action, { email: cleanEmail });
+        setEmail(cleanEmail);
+        setOtp("");
+        setNotice(result.message);
+        setStep(2);
+        setResendIn(60);
+        setOtpExpiresIn(Number(result.expires_in) > 0 ? Number(result.expires_in) : 300);
+      } else if (action === "verify") {
+        const result = await call(action, { email: cleanEmail, otp });
+        setToken(result.reset_token);
+        setStep(3);
+      } else if (action === "reset") {
+        const result = await call(action, {
+          reset_token: token,
+          new_password: password,
+          confirm_password: confirm,
+        });
+        setCompleted(true);
+        setNotice(result.message || "Mật khẩu đã được đặt lại. Đang chuyển về đăng nhập...");
+        redirectTimerRef.current = setTimeout(() => onNavigate("/login", { replace: true }), 1800);
+      }
+    } catch (e) {
+      setError(e.message || "Không thể xử lý yêu cầu.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="auth-page">
+      <div className="auth-left">
+        <div className="auth-brand">
+          <div className="brand-symbol"><Microscope size={27} /></div>
+          <div>
+            <h2>MALARIA VISION AI</h2>
+            <span>INTELLIGENT MEDICAL IMAGE ANALYSIS</span>
+          </div>
+        </div>
+        <div className="auth-hero">
+          <div className="auth-label"><ShieldCheck size={17} /> BẢO MẬT TÀI KHOẢN</div>
+          <h1>Khôi phục<br /><span>quyền truy cập</span></h1>
+          <p>Làm theo các bước xác thực email để tạo mật khẩu mới an toàn.</p>
+        </div>
+        <div className="auth-bottom">
+          <span>© 2026 MALARIA VISION AI</span>
+          <span>Research & Education Platform</span>
+        </div>
+      </div>
+
+      <div className="auth-right">
+        <div className="auth-form-wrapper recovery-card">
+          <div className="auth-form-icon"><LockKeyhole size={28} /></div>
+          <header className="auth-form-heading">
+            <span>BƯỚC {step} / 3</span>
+            <h2>Quên mật khẩu</h2>
+            <p>
+              {step === 1
+                ? "Nhập email đã đăng ký để nhận mã xác thực."
+                : step === 2
+                  ? "Nhập mã 6 chữ số đã gửi tới email của bạn. Mã có hiệu lực 5 phút."
+                  : "Tạo mật khẩu mới cho tài khoản của bạn."}
+            </p>
+          </header>
+
+          <div className="recovery-progress">
+            <i className={step >= 1 ? "active" : ""} />
+            <i className={step >= 2 ? "active" : ""} />
+            <i className={step >= 3 ? "active" : ""} />
+          </div>
+
+          <form className="auth-form" onSubmit={(e) => run(e, step === 1 ? "request" : step === 2 ? "verify" : "reset")}>
+            {step === 1 && (
+              <label className="form-group">
+                <span>Email đã đăng ký</span>
+                <div className="input-wrapper">
+                  <Mail size={19} />
+                  <input
+                    type="email"
+                    required
+                    autoComplete="email"
+                    placeholder="name@example.com"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                  />
+                </div>
+              </label>
+            )}
+
+            {step === 2 && (
+              <>
+                <div className="recovery-email-pill">
+                  <Mail size={15} />
+                  <span>Email nhận mã: <strong>{email}</strong></span>
+                </div>
+
+                <div className={`recovery-timer ${otpExpiresIn <= 0 ? "expired" : ""}`} role="status">
+                  <Clock size={15} />
+                  <span>
+                    {otpExpiresIn > 0
+                      ? `Mã hết hạn sau ${formatCountdown(otpExpiresIn)}`
+                      : "Mã xác thực đã hết hạn. Vui lòng gửi lại mã mới."}
+                  </span>
+                </div>
+
+                <label className="form-group">
+                  <span>Mã xác thực OTP (6 chữ số)</span>
+                  <div className="input-wrapper">
+                    <ShieldCheck size={19} />
+                    <input
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      maxLength={6}
+                      required
+                      pattern="[0-9]{6}"
+                      placeholder="000000"
+                      value={otp}
+                      onChange={(e) => setOtp(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                    />
+                  </div>
+                </label>
+
+                <div className="recovery-actions">
+                  <button
+                    type="button"
+                    className="forgot-link"
+                    onClick={() => {
+                      setStep(1);
+                      setOtp("");
+                      setError("");
+                      setNotice("");
+                      setOtpExpiresIn(0);
+                      setResendIn(0);
+                    }}
+                  >
+                    Sửa địa chỉ email
+                  </button>
+                  <button
+                    type="button"
+                    className="forgot-link"
+                    disabled={resendIn > 0 || busy}
+                    onClick={(e) => run(e, "resend")}
+                  >
+                    {resendIn > 0 ? `Gửi lại sau ${resendIn}s` : "Gửi lại mã"}
+                  </button>
+                </div>
+              </>
+            )}
+
+            {step === 3 && (
+              <>
+                <label className="form-group">
+                  <span>Mật khẩu mới (ít nhất 8 ký tự)</span>
+                  <div className="input-wrapper">
+                    <LockKeyhole size={19} />
+                    <input
+                      type={show ? "text" : "password"}
+                      minLength={8}
+                      maxLength={128}
+                      required
+                      autoComplete="new-password"
+                      placeholder="Nhập mật khẩu mới"
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                    />
+                    <button
+                      type="button"
+                      className="password-toggle"
+                      onClick={() => setShow(!show)}
+                      aria-label="Hiện hoặc ẩn mật khẩu"
+                    >
+                      {show ? <EyeOff size={18} /> : <Eye size={18} />}
+                    </button>
+                  </div>
+                </label>
+
+                <label className="form-group">
+                  <span>Xác nhận mật khẩu mới</span>
+                  <div className="input-wrapper">
+                    <LockKeyhole size={19} />
+                    <input
+                      type={show ? "text" : "password"}
+                      minLength={8}
+                      maxLength={128}
+                      required
+                      autoComplete="new-password"
+                      placeholder="Nhập lại mật khẩu mới"
+                      value={confirm}
+                      onChange={(e) => setConfirm(e.target.value)}
+                    />
+                  </div>
+                </label>
+
+                <p className="password-policy">Mật khẩu cần có ít nhất 8 ký tự và không chỉ gồm khoảng trắng.</p>
+              </>
+            )}
+
+            {error && <div className="auth-error" role="alert">{error}</div>}
+            {notice && <div className="recovery-notice" role="status">{notice}</div>}
+
+            <button
+              type="submit"
+              className="auth-submit"
+              disabled={busy || completed || (step === 2 && otpExpiresIn <= 0)}
+            >
+              {busy
+                ? "Đang xử lý..."
+                : step === 1
+                  ? "Gửi mã xác thực"
+                  : step === 2
+                    ? "Xác nhận mã"
+                    : "Đặt lại mật khẩu"}
+              <ArrowRight size={18} />
+            </button>
+          </form>
+
+          <button type="button" className="back-login" onClick={() => onNavigate("/login")}>
+            ← Quay lại đăng nhập
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function AppRouter() {
   const { account, authStatus, isAuthenticated, verifySession, logout } = useAuth();
   const [locationPath, setLocationPath] = useState(() => window.location.pathname || "/");
@@ -422,10 +766,18 @@ function AppRouter() {
   }, []);
 
   useEffect(() => {
+    const normalizedPath = (locationPath || "/").toLowerCase();
     let target;
-    if (authStatus === "unauthenticated" && locationPath !== "/login" && locationPath !== "/register") {
+    if (
+      authStatus === "unauthenticated" &&
+      !["/login", "/register", "/forgot-password"].includes(normalizedPath)
+    ) {
       target = "/login";
-    } else if (authStatus === "authenticated" && account && ["/", "/login", "/register"].includes(locationPath.toLowerCase())) {
+    } else if (
+      authStatus === "authenticated" &&
+      account &&
+      ["/", "/login", "/register", "/forgot-password"].includes(normalizedPath)
+    ) {
       target = roleHomePath(normalizeRole(account.role));
     }
     if (!target) return;
@@ -453,6 +805,7 @@ function AppRouter() {
   }
 
   if (!isAuthenticated || !account) {
+    if (locationPath.toLowerCase() === "/forgot-password") return <PasswordRecovery onNavigate={navigate} />;
     const mode = locationPath.toLowerCase() === "/register" ? "register" : "login";
     return <AuthScreen initialMode={mode} onNavigate={navigate} sessionExpired={sessionExpired}
       onSessionRestored={() => setSessionExpired(false)} />;

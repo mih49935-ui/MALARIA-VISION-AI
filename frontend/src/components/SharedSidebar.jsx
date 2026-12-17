@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import { LogOut, Microscope, ShieldCheck } from "lucide-react";
 import { useNotifications } from "../useNotifications.js";
 import "./SharedSidebar.css";
@@ -40,13 +41,14 @@ export default function SharedSidebar({
       </div>
 
       <nav className="sidebar-nav" aria-label="Điều hướng vai trò">
-        {items.map((item) => {
+        {items.map((item, index) => {
           const Icon = item.icon;
           const isActive = activeId === item.id;
           const badge = item.id === "notifications" ? notificationCount || undefined : item.badge;
           return (
+            <Fragment key={item.id}>
+            {item.group && items[index - 1]?.group !== item.group && !collapsed && <div className="sidebar-nav-group-title">{item.group}</div>}
             <button
-              key={item.id}
               type="button"
               className={`nav-item ${isActive ? "active" : ""} ${item.muted ? "muted" : ""}`}
               onClick={() => onSelect(item)}
@@ -66,6 +68,7 @@ export default function SharedSidebar({
                 {badge > 99 ? "99+" : badge}
               </small>}
             </button>
+            </Fragment>
           );
         })}
       </nav>
