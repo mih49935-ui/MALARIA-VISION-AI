@@ -81,3 +81,10 @@
 - **Frontend DEMO**: `http://127.0.0.1:5174` (đang chạy chế độ Vite `demo`, trỏ API `http://127.0.0.1:8001`).
 - **Backend DEMO**: `http://127.0.0.1:8001` (`uvicorn demo_app:app`, `demo_mode: true`, kết nối `MalariaAI_DB_DEMO` qua `malaria_demo_app`).
 - **Tài khoản `MalariaAI_DB_DEMO`**: giữ nguyên 6 tài khoản và `0` bản ghi dư thừa trong `dbo.PasswordResetTokens` sau khi dọn fixture.
+
+---
+
+## 5. Cập nhật đồng bộ giao diện đăng nhập (25/12/2026)
+- Theo yêu cầu rà soát phiên bản cuối để chụp hình báo cáo đồ án, liên kết *"Quên mật khẩu?"* (`.forgot-link-row`) đã được loại bỏ khỏi giao diện `/login` (`AuthScreen` trong `frontend/src/App.jsx`).
+- Toàn bộ component `PasswordRecovery`, route `/forgot-password`, API OTP (`/api/auth/password-reset/{request,resend,verify,reset}` trong `backend/password_reset.py`), đổi mật khẩu cá nhân (`/api/auth/change-password`) và gói SQL (`database/schema.sql`, `database/runtime.sql`, `database/sql_server_password_reset_migration.sql`) vẫn được giữ nguyên.
+- Lưu ý: `MalariaAI_DB` chính vẫn giữ nguyên **16 bảng / 179 cột** (chưa áp dụng `sql_server_password_reset_migration.sql`); các kết quả kiểm thử DB/API OTP ở Mục 3 là bằng chứng thực hiện trên môi trường cô lập `MalariaAI_DB_DEMO` (ngày 17/12/2026).

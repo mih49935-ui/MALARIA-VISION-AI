@@ -8,7 +8,7 @@ BFD phản ánh chính xác các chức năng đang được triển khai trong 
 │   ├── 1.1 Đăng ký tài khoản (User hoặc Doctor kèm hồ sơ chuyên môn)
 │   ├── 1.2 Đăng nhập & cấp JWT Session
 │   ├── 1.3 Đăng xuất & thu hồi phiên JWT
-│   └── 1.4 Quên mật khẩu qua OTP Email (/forgot-password)
+│   └── 1.4 Khôi phục mật khẩu qua OTP Email (/forgot-password — giữ route & backend, bỏ nút trên /login)
 │       ├── 1.4.1 Nhập email đã đăng ký & gửi yêu cầu OTP
 │       ├── 1.4.2 Gửi lại OTP (có cooldown 60s & giới hạn theo email/IP)
 │       ├── 1.4.3 Xác thực OTP 6 chữ số (đếm ngược 5 phút, tối đa 5 lần nhập)
@@ -85,4 +85,4 @@ BFD phản ánh chính xác các chức năng đang được triển khai trong 
 - **Tổng 36 mục điều hướng theo vai trò:** User (13 mục trong `frontend/src/layouts/UserLayout.jsx`), Doctor (10 mục trong `frontend/src/layouts/DoctorLayout.jsx`), Admin (13 mục trong `frontend/src/layouts/AdminLayout.jsx`), cộng luồng xác thực & khôi phục mật khẩu `/forgot-password` trong `frontend/src/App.jsx`.
 - **Không còn quản lý bệnh nhân độc lập:** Router `patients` không được đăng ký; `POST /api/ai/predict` chỉ nhận trường `file` (từ chối metadata bệnh nhân với HTTP `422`), gắn `UserID` từ JWT và để `NULL` các cột `Patient*` trong `dbo.AnalysisHistory`.
 - **Cách ly quyền theo vai trò:** Admin chỉ xem metadata vận hành trên 6 mục mở rộng (`/api/admin/operations/*`, `/api/admin/dashboard`), không xem ảnh gốc, đường dẫn ảnh, nội dung chat hoặc nội dung nhận xét chuyên môn của User/Doctor.
-- **Khôi phục mật khẩu:** Hỗ trợ tất cả tài khoản đang hoạt động (`User`, `Doctor`, `Admin`) qua `/api/auth/password-reset/{request,resend,verify,reset}` (`backend/password_reset.py`), lưu OTP bằng HMAC-SHA256, đổi mật khẩu Argon2id và thu hồi phiên JWT cũ; không làm thay đổi `Role` hay `DoctorProfiles`.
+- **Khôi phục mật khẩu:** Giao diện `/login` đã loại bỏ nút *"Quên mật khẩu?"* (chỉ giữ 1 ô Email, 1 ô Mật khẩu, nút hiện/ẩn mật khẩu và đăng nhập/đăng ký). Component `PasswordRecovery`, route `/forgot-password`, API OTP (`/api/auth/password-reset/{request,resend,verify,reset}` trong `backend/password_reset.py`) và chức năng đổi mật khẩu trong tài khoản cá nhân vẫn được giữ nguyên.

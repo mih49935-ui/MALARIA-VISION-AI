@@ -210,7 +210,7 @@
 
 **Lifeline:** `User/Doctor/Admin (chưa đăng nhập)` → `PasswordRecovery (App.jsx)` → `FastAPI password_reset` → `SQL Server (Users, PasswordResetTokens, AuthSessions, Notifications, AuditLogs)` → `SMTP Mail Server (tùy chọn)`.
 
-1. Người dùng bấm *"Quên mật khẩu?"* từ `/login` hoặc mở `/forgot-password`; `AppRouter` giữ route `/forgot-password` và hiển thị `PasswordRecovery` (Bước 1/3).
+1. Người dùng truy cập trực tiếp `/forgot-password` (lưu ý: nút *"Quên mật khẩu?"* đã được loại bỏ khỏi màn hình `/login`, nhưng `PasswordRecovery`, route `/forgot-password` và API OTP vẫn được giữ lại); `AppRouter` giữ route `/forgot-password` và hiển thị `PasswordRecovery` (Bước 1/3).
 2. Người dùng nhập email → gửi `POST /api/auth/password-reset/request` (`EmailRequest`).
 3. `password_reset.request_reset` kiểm tra `_smtp_config()` (fail-closed `503` nếu `PASSWORD_RESET_EMAIL_MODE != "smtp"` hoặc thiếu `SMTP_HOST`/`SMTP_FROM`), kiểm tra `requests_by_ip` (`10/giờ`) và `requests_by_email` (`3/giờ`).
 4. `opt [tìm thấy User active]`: khóa dòng User, đặt `UsedAt` cho các OTP cũ chưa dùng, sinh OTP 6 chữ số (`secrets.randbelow`), tính `digest(otp)` bằng **HMAC-SHA256**, INSERT `dbo.PasswordResetTokens` (`ExpiresAt = +5 phút`), `COMMIT`, rồi gọi `otp_sender(email, otp)` (`send_otp_smtp` qua STARTTLS/SSL). Nếu gửi SMTP lỗi, cập nhật `UsedAt` cho bản ghi vừa tạo và trả `503`.

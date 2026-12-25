@@ -1,8 +1,21 @@
 # Tổng hợp bằng chứng kiểm thử — MALARIA VISION AI
 
-Tài liệu tổng hợp kết quả kiểm thử gần nhất trên mã nguồn hiện hành (cập nhật 17/12/2026) dùng cho Chương 3/Chương 4 báo cáo đồ án và hồ sơ nghiệm thu. Toàn bộ kiểm thử ghi dữ liệu sau bước 21.5.1 chỉ chạy trên database tạm hoặc môi trường Demo cô lập `MalariaAI_DB_DEMO`, tuyệt đối không tác động `MalariaAI_DB` chính.
+Tài liệu tổng hợp kết quả kiểm thử trên phiên bản chính (25/12/2026) cùng bằng chứng kiểm thử cô lập trước đó (17/12/2026 và 15/12/2026) dùng cho Chương 3/Chương 4 báo cáo đồ án. Không tạo, sửa hoặc xóa dữ liệu thật trong `MalariaAI_DB` chính.
 
-## 1. Tổng hợp kết quả kiểm thử mới nhất (17/12/2026)
+## 1. Kiểm thử phiên bản cuối trên dự án chính (25/12/2026)
+
+| Hạng mục kiểm thử | Công cụ / Môi trường | Kết quả | Chi tiết xác nhận |
+|---|---|---|---|
+| Frontend lint & production build | `npm run lint` (`oxlint`), `npm run build` (`vite build`) | **PASS** | `0` warnings, `0` errors trên 89 files; build `frontend/dist` thành công (`18.93s`). |
+| Cú pháp Backend & dependency | `py_compile`, `pip check` (`backend/.venv`) | **PASS** | `py_compile` đạt 33/33 module runtime; `pip check` trả `0 No broken requirements found`. |
+| Kết nối `MalariaAI_DB` chính (read-only) | `db.get_connection()` (`malaria_backend_runtime`) | **PASS** | Đúng database `MalariaAI_DB`, **16 bảng / 179 cột** (`PasswordResetTokens=False`, chưa chạy migration). |
+| Tải mô hình MobileNetV2 | `ai_inference.load_mobilenetv2_model()` | **PASS** | Tìm thấy `ai_training/models/malaria_mobilenetv2.keras`, nạp thành công `input_shape=(None, 224, 224, 3)`. |
+| Dịch vụ chính & `/api/health`, `/docs` | `uvicorn main:app` (`8000`) & Vite (`5173`) | **PASS** | `/api/health` trả `{"status":"ok","service":"MALARIA VISION AI","demo_mode":false}`; `/docs` trả HTTP `200`. |
+| Giao diện `/login` (5173 & 8000) | Playwright Chromium (`1280×860`, `390×844`, Light & Dark) | **PASS** | 1 ô Email, 1 ô Mật khẩu, nút hiện/ẩn mật khẩu hoạt động; không còn nút *"Quên mật khẩu?"*; khoảng cách form đồng đều `20px`; tab Đăng ký và `/forgot-password` giữ nguyên; `0` lỗi JS/Console. |
+| Cấu trúc 36 mục điều hướng (mã nguồn) | Kiểm tra `UserLayout.jsx`, `DoctorLayout.jsx`, `AdminLayout.jsx` | **PASS** | Đủ **13 mục User, 10 mục Doctor, 13 mục Admin**; không có route `/user/patients`. |
+| Thao tác ghi dữ liệu / đăng nhập trực tiếp trên `MalariaAI_DB` | — | **NOT TESTED** | Cố ý không tạo/sửa/xóa tài khoản hay bản ghi thật trên database chính (đã kiểm chứng đầy đủ trên môi trường cô lập ở bảng mục 2 & 3). |
+
+## 2. Kết quả kiểm thử trên môi trường cô lập (17/12/2026)
 
 | Hạng mục kiểm thử | Công cụ / Script | Kết quả | Phạm vi xác nhận |
 |---|---|---|---|
@@ -18,7 +31,7 @@ Tài liệu tổng hợp kết quả kiểm thử gần nhất trên mã nguồn
 
 ---
 
-## 2. Bằng chứng hồi quy nền tảng (21.5.1A & 21.5.1B–C · 15/12/2026)
+## 3. Bằng chứng hồi quy nền tảng (21.5.1A & 21.5.1B–C · 15/12/2026)
 
 - **Nghiệm thu 21.5.1B & 21.5.1C** ([STEP_21_5_1C_REGRESSION_REPORT.md](STEP_21_5_1C_REGRESSION_REPORT.md)): **136 mục, 132 PASS, 0 FAIL, 4 NOT TESTED** (23 nhóm tích hợp SQL cô lập, 102 ca Playwright Chromium có ảnh tại `1440px` và `360px`, 7 kiểm tra kỹ thuật).
 - **Loại bỏ quản lý bệnh nhân độc lập 21.5.1A** (`backend/test_removal_2151a.py`):
@@ -27,7 +40,7 @@ Tài liệu tổng hợp kết quả kiểm thử gần nhất trên mã nguồn
 
 ---
 
-## 3. Số liệu hiệu năng tham khảo lịch sử (loopback/fixture)
+## 4. Số liệu hiệu năng tham khảo lịch sử (loopback/fixture)
 
 Từ đợt đo trước bước thay đổi giao diện cuối (`test_step20_3_performance.py`, không phải cam kết SLA):
 - Cold prediction (gồm nạp checkpoint MobileNetV2): `11,962 ms`

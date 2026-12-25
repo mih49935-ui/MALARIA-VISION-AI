@@ -6,7 +6,7 @@
 
 ## Chức năng chính
 
-- **Xác thực & khôi phục tài khoản:** Đăng ký (User/Doctor), đăng nhập, đăng xuất (thu hồi phiên `AuthSessions`), đổi mật khẩu và Quên mật khẩu 3 bước qua OTP (`/forgot-password`).
+- **Xác thực & tài khoản:** Đăng ký (`User`/`Doctor`), đăng nhập (`/login` gồm 1 ô Email, 1 ô Mật khẩu, nút hiện/ẩn mật khẩu; đã bỏ nút *"Quên mật khẩu?"* khỏi giao diện đăng nhập), đăng xuất (thu hồi phiên `AuthSessions`), đổi mật khẩu trong tài khoản cá nhân. Thành phần `PasswordRecovery`, route `/forgot-password` và API OTP backend (`/api/auth/password-reset/*`) vẫn được giữ lại.
 - **User (13 mục):** Tổng quan, Phân tích ảnh tế bào máu (MobileNetV2, gắn `UserID` cá nhân, không còn chức năng quản lý hồ sơ bệnh nhân độc lập), Kết quả phân tích & Grad-CAM (`Conv_1`), Lịch sử phân tích (tìm/lọc/xóa/xuất), Thống kê & xuất PDF/Excel/CSV, Tìm bác sĩ, Yêu cầu bác sĩ xem xét (kèm chia sẻ có đồng ý), Hỏi đáp với bác sĩ, Trợ lý AI giáo dục (Gemini allowlist + consent), Đánh giá mô hình AI, Thông báo, Tài khoản cá nhân, Cài đặt.
 - **Doctor (10 mục):** Tổng quan, Hồ sơ chuyên môn, Trạng thái xác minh/xét duyệt, Yêu cầu xem xét AI, Kết quả được chia sẻ, Nhận xét chuyên môn (lưu nháp/gửi chính thức), Hỏi đáp người dùng, Thông báo, Tài khoản cá nhân, Cài đặt.
 - **Admin (13 mục):** Tổng quan (KPI & giám sát dịch vụ), Quản lý người dùng, Quản lý bác sĩ (xét duyệt theo `revision`), 6 mục giám sát vận hành chỉ đọc (*Ca phân tích AI, Yêu cầu xem xét, Kết quả chia sẻ, Hoạt động hỏi đáp, Mô hình AI, Thống kê & báo cáo* — không lộ ảnh, đường dẫn file, nội dung chat hay nhận xét chuyên môn), Nhật ký hệ thống, Bảo mật, Thông báo, Cài đặt tài khoản.
@@ -38,7 +38,7 @@ Trình duyệt
 
 ## Khôi phục mật khẩu & Email SMTP
 
-- Luồng `/forgot-password` áp dụng cho mọi tài khoản đang hoạt động (`User`, `Doctor`, `Admin`) qua `/api/auth/password-reset/{request,resend,verify,reset}`.
+- Trên giao diện đăng nhập `/login` (`AuthScreen`), nút *"Quên mật khẩu?"* và khung chứa nút đã được loại bỏ để đồng bộ giao diện báo cáo; tuy nhiên component `PasswordRecovery`, route `/forgot-password` và các endpoint backend `/api/auth/password-reset/{request,resend,verify,reset}` vẫn được giữ nguyên. Chức năng đổi mật khẩu trong tài khoản cá nhân (`PUT /api/auth/change-password`) hoạt động bình thường.
 - OTP 6 chữ số có hiệu lực **5 phút**, bảo vệ bằng **HMAC-SHA256** (`OtpHash`), tối đa **5 lần nhập sai**, giới hạn gửi lại 3 lần/giờ/email và 10 lần/giờ/IP; `reset_token` dùng một lần hạn **10 phút**; mật khẩu mới lưu bằng **Argon2id** và thu hồi toàn bộ phiên JWT cũ trong `dbo.AuthSessions`.
 - Không in OTP hoặc mật khẩu ra console/log.
 - **Trạng thái SMTP:** Hệ thống mặc định **fail-closed (HTTP 503)** khi chưa cấu hình SMTP. Toàn bộ kịch bản DB/API/UI Quên mật khẩu đã kiểm thử đạt trên môi trường Demo cô lập với fixture và mock `smtplib.SMTP`; **gửi Gmail SMTP thật chưa kiểm thử trực tuyến** do chưa cấu hình App Password trong `.env`/`.demo/.env`. Khi cần bật thật, thiết lập `PASSWORD_RESET_EMAIL_MODE=smtp`, `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=587`, `SMTP_FROM`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_STARTTLS=true`, `SMTP_USE_SSL=false` trong `.env` cục bộ (không commit).

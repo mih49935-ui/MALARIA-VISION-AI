@@ -264,7 +264,6 @@ function AuthScreen({ initialMode = "login", onNavigate, sessionExpired, onSessi
                   required
                 />
               </div>
-              {authMode === "login" && <div className="forgot-link-row"><button type="button" className="forgot-link" onClick={() => onNavigate("/forgot-password")}>Quên mật khẩu?</button></div>}
             </div>
 
             {authMode === "register" && (

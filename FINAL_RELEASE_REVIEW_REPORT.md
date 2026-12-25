@@ -149,3 +149,10 @@ Tất cả 11 tài liệu đã được rà soát, chuẩn hóa UTF-8 và cập 
 
 ### Đánh giá mức độ sẵn sàng nộp bài
 - **Mức độ sẵn sàng:** **SẴN SÀNG CÓ ĐIỀU KIỆN (READY FOR PRIVATE ACADEMIC SUBMISSION)** — Toàn bộ mã nguồn ứng dụng, 36 mục chức năng theo 3 vai trò, luồng Quên mật khẩu, bộ SQL cài đặt sạch (`17 bảng / 188 cột / 100 quyền`) và 11 tài liệu báo cáo Chương 3 / StarUML đã đồng bộ, vượt qua toàn bộ kiểm tra lint/build/DB/API/Playwright trên môi trường cô lập, sạch secret và giữ nguyên repository Private. Điều kiện duy nhất để bật gửi OTP qua email thật khi trình diễn trực tuyến là điền thông tin Gmail SMTP App Password vào `.env`/`.demo/.env` cục bộ (và chạy migration trên `MalariaAI_DB` nếu trình diễn trên DB chính).
+
+---
+
+## 7. Cập nhật đồng bộ phiên bản cuối (25/12/2026)
+
+- **Giao diện đăng nhập (`/login`):** Đã loại bỏ nút *"Quên mật khẩu?"* và khung `.forgot-link-row` khỏi `AuthScreen` (`frontend/src/App.jsx`), giữ nguyên 1 ô Email, 1 ô Mật khẩu, nút hiện/ẩn mật khẩu, bố cục khoảng cách `20px` cân đối; đồng thời giữ nguyên `PasswordRecovery`, route `/forgot-password`, API OTP backend (`backend/password_reset.py`) và chức năng đổi mật khẩu cá nhân.
+- **Kiểm tra trên bản chính (`MalariaAI_DB`, cổng `8000` & `5173`):** Đạt `oxlint` (`0` errors/warnings), `vite build`, `py_compile` (33 module), `pip check`, kết nối read-only `MalariaAI_DB` (`16 bảng / 179 cột`), nạp `MobileNetV2` (`(None, 224, 224, 3)`), `/api/health` (`demo_mode: false`), `/docs` (`200`), và Playwright xác nhận `/login` tại `5173` & `8000` (Light & Dark, `1280×860` & `390×844`). Chi tiết xem [FINAL_SYNC_REPORT.md](FINAL_SYNC_REPORT.md).

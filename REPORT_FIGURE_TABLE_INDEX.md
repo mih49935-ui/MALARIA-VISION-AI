@@ -25,7 +25,7 @@
 
 ## Quy ước quan trọng khi dựng hình báo cáo
 
-- **Vai trò & menu:** User gồm 13 mục (`UserLayout.jsx`), Doctor gồm 10 mục (`DoctorLayout.jsx`), Admin gồm 13 mục (`AdminLayout.jsx`), cộng luồng Quên mật khẩu `/forgot-password` ở màn hình xác thực.
+- **Vai trò & menu:** User gồm 13 mục (`UserLayout.jsx`), Doctor gồm 10 mục (`DoctorLayout.jsx`), Admin gồm 13 mục (`AdminLayout.jsx`). Giao diện `/login` đã loại bỏ nút *"Quên mật khẩu?"* (chỉ giữ Email, Mật khẩu, nút hiện/ẩn mật khẩu), trong khi `PasswordRecovery`, route `/forgot-password` và API OTP vẫn được giữ nguyên trong mã nguồn.
 - **Không còn quản lý bệnh nhân độc lập:** Bảng `dbo.Patients` và các cột `Patient*` trên `dbo.AnalysisHistory` chỉ thể hiện trên sơ đồ vật lý kèm ghi chú `{legacy schema — không còn API hoạt động}`.
 - **Phân biệt Database:** Ghi rõ `MalariaAI_DB` chính (16 bảng / 179 cột + `sysdiagrams` 5 cột, giữ nguyên) và `MalariaAI_DB_DEMO` / gói `MalariaAI_Package` (17 bảng / 188 cột, bổ sung `dbo.PasswordResetTokens`).
 - **Tác nhân ngoài:** Gemini API và Gmail SMTP được ghi nhận trạng thái `NOT TESTED` ở môi trường thật (chỉ kiểm thử mock/fixture).

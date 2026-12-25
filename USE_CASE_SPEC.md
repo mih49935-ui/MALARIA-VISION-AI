@@ -212,11 +212,11 @@
   - `UC-22`: `POST /api/admin/notifications/announcements` — phát thông báo theo mẫu cố định (`maintenance` / `service_restored`).
   - `UC-24`: `GET /api/admin/operations/{analyses,review-requests,shares,chat-activity,models}` — tra cứu vận hành chỉ đọc, **tuyệt đối không trả ảnh, đường dẫn ảnh, nội dung hội thoại hay nội dung nhận xét chuyên môn**.
 
-### UC-23 — Quên mật khẩu & đặt lại mật khẩu qua OTP
-- **Tác nhân:** User, Doctor, Admin (chưa đăng nhập tại `/forgot-password`); `SMTP Mail Server` (ngoài hệ thống).
-- **Tiền điều kiện:** Tài khoản tồn tại và `IsActive=1` trong `dbo.Users`; cấu hình SMTP hợp lệ (`PASSWORD_RESET_EMAIL_MODE=smtp`, `SMTP_HOST`, `SMTP_FROM`).
+### UC-23 — Quên mật khẩu & đặt lại mật khẩu qua OTP *(giữ route & API backend; bỏ nút trên `/login`)*
+- **Tác nhân:** User, Doctor, Admin (truy cập trực tiếp `/forgot-password`); `SMTP Mail Server` (ngoài hệ thống).
+- **Tiền điều kiện:** Tài khoản tồn tại và `IsActive=1` trong `dbo.Users`; cấu hình SMTP hợp lệ (`PASSWORD_RESET_EMAIL_MODE=smtp`, `SMTP_HOST`, `SMTP_FROM`); database đích đã có bảng `dbo.PasswordResetTokens` (có sẵn trong gói `MalariaAI_Package` và `MalariaAI_DB_DEMO`; chưa chạy trên `MalariaAI_DB` chính).
 - **Luồng chính:**
-  1. Người dùng truy cập `/forgot-password` (từ link *"Quên mật khẩu?"* trên `/login` hoặc truy cập trực tiếp URL), nhập email và bấm *"Gửi mã xác thực"* (`POST /api/auth/password-reset/request`).
+  1. Người dùng truy cập trực tiếp đường dẫn `/forgot-password` (nút *"Quên mật khẩu?"* đã được loại bỏ khỏi giao diện `/login`, trong khi component `PasswordRecovery`, route `/forgot-password` và mã nguồn OTP vẫn được giữ lại), nhập email và bấm *"Gửi mã xác thực"* (`POST /api/auth/password-reset/request`).
   2. Backend kiểm tra cấu hình SMTP (fail-closed `503` nếu chưa cấu hình), kiểm tra giới hạn tốc độ (`10 lần/giờ/IP`, `3 lần/giờ/email`). Nếu tài khoản đang hoạt động, vô hiệu hóa các OTP cũ chưa dùng, sinh OTP 6 chữ số ngẫu nhiên (`secrets.randbelow`), lưu HMAC-SHA256 (`OtpHash`) vào `dbo.PasswordResetTokens` với hạn `5 phút` và gửi qua `send_otp_smtp` (STARTTLS/SSL). Trả về thông báo chung (HTTP `200`) không tiết lộ email có tồn tại hay không.
   3. Trên Bước 2, giao diện hiển thị email nhận mã, đồng hồ đếm ngược 5 phút (`MM:SS`) và nút *"Gửi lại mã"* có cooldown 60 giây (`POST /api/auth/password-reset/resend`). Người dùng nhập OTP và gửi `POST /api/auth/password-reset/verify`.
   4. Backend kiểm tra giới hạn xác minh (`20 lần/giờ/IP`, `15 lần/giờ/email`), khóa bản ghi OTP mới nhất chưa dùng, kiểm tra thời hạn và số lần thử (`Attempts < 5`), so sánh HMAC bằng `hmac.compare_digest`. Nếu đúng, đánh dấu `UsedAt`, sinh `reset_token` ngẫu nhiên dùng một lần (`48 bytes urlsafe`), lưu HMAC-SHA256 (`ResetTokenHash`, hạn `10 phút`) và trả `reset_token`.
