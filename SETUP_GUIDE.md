@@ -2,6 +2,23 @@
 
 Tài liệu này dành cho bản cài mới trên Windows. Xem [README](README.md) để phân biệt cấu hình bản cài mới với DB chính đã được cấp bí mật Windows. Không chạy lại cài đặt trên DB chính. Bắt đầu mỗi nhóm lệnh từ thư mục gốc, trừ khi có ghi chú khác.
 
+## 0. Cài đặt nhanh tự động (khuyến nghị cho người chấm bài)
+
+Dự án đã bổ sung 3 script PowerShell/Python để tự động tạo môi trường ảo Python, build Frontend, khởi tạo database riêng `MalariaAI_Package` (từ chối chạy trên `MalariaAI_DB` và `MalariaAI_DB_DEMO`), sinh bí mật cục bộ vào `backend/.env` và nạp dữ liệu mẫu tổng hợp:
+
+```powershell
+# Bước 1: Cài đặt Python venv, build frontend, tạo database MalariaAI_Package và backend/.env
+.\scripts\setup_local.ps1
+
+# Bước 2 (tùy chọn): Tạo dữ liệu mẫu 3 vai trò (Admin / User / Doctor) với mật khẩu ngẫu nhiên
+.\backend\.venv\Scripts\python.exe .\scripts\seed_sample_data.py --generate-passwords
+
+# Bước 3: Khởi chạy website tại http://127.0.0.1:8000
+.\scripts\start_local.ps1
+```
+
+Nếu muốn cài đặt thủ công từng thành phần hoặc kiểm tra chi tiết, thực hiện theo các mục 1–14 bên dưới.
+
 ## 1. Yêu cầu
 
 - Windows 10/11.

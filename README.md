@@ -1,5 +1,48 @@
 # MALARIA VISION AI
 
+## 🔗 Liên kết hệ thống
+
+- **Mã nguồn GitHub:** https://github.com/mih49935-ui/MALARIA-VISION-AI
+- **Trạng thái triển khai:** Bản web đầy đủ chức năng chạy cục bộ (React + FastAPI + SQL Server + MobileNetV2). Chưa triển khai full-stack trực tuyến; xem mục **Phương án xem nhanh & Triển khai** bên dưới.
+
+## 🔑 Tài khoản mẫu cục bộ (không công khai mật khẩu thật)
+
+> **Lưu ý bảo mật:** Không lưu hoặc công khai mật khẩu thật lên GitHub. Script `scripts/seed_sample_data.py --generate-passwords` tạo 3 tài khoản dữ liệu tổng hợp trên database riêng `MalariaAI_Package` với mật khẩu ngẫu nhiên chỉ in một lần trên terminal của người cài đặt:
+
+| Vai trò | Email mẫu cục bộ (`MalariaAI_Package`) | Cách tạo mật khẩu an toàn |
+|---|---|---|
+| Admin | `admin.sample@example.com` | Tự sinh ngẫu nhiên khi chạy `scripts/seed_sample_data.py --generate-passwords` |
+| User | `user.sample@example.com` | Tự sinh ngẫu nhiên khi chạy `scripts/seed_sample_data.py --generate-passwords` |
+| Doctor | `doctor.sample@example.com` | Tự sinh ngẫu nhiên khi chạy `scripts/seed_sample_data.py --generate-passwords` |
+
+---
+
+## Thông tin dự án
+
+- **Sinh viên:** Huỳnh Thị Bé Mị
+- **MSSV:** 237561
+- **Lớp:** DH23TIN09
+- **Môn:** Đồ án 2
+- **GVHD:** Trần Văn Thiện
+- **Trường:** Đại học Nam Cần Thơ
+
+## Tổng quan
+
+MALARIA VISION AI là hệ thống website ứng dụng trí tuệ nhân tạo hỗ trợ phát hiện ký sinh trùng sốt rét qua ảnh hiển vi.
+
+Hệ thống sử dụng mô hình MobileNetV2 để phân loại ảnh tế bào máu, kết hợp Grad-CAM để trực quan hóa kết quả phân tích và Gemini AI để hỗ trợ giải đáp thông tin.
+
+## Công nghệ sử dụng
+
+- Frontend: React, Vite.
+- Backend: Python, FastAPI.
+- Database: Microsoft SQL Server.
+- Artificial Intelligence: TensorFlow, Keras, MobileNetV2.
+- Explainable AI: Grad-CAM.
+- AI Assistant: Google Gemini.
+- Authentication: JWT, Argon2id, RBAC.
+- Version Control: Git, GitHub.
+
 Ứng dụng đồ án hỗ trợ quan sát và phân loại ảnh tế bào máu bằng MobileNetV2, kèm bản đồ nhiệt Grad-CAM để minh họa vùng ảnh tác động đến dự đoán. Hệ thống gồm 3 không gian làm việc theo vai trò **User (13 mục)**, **Doctor (10 mục)**, **Admin (13 mục)** cùng luồng **Quên mật khẩu qua OTP (`/forgot-password`)**, được xây dựng phục vụ học tập và trình bày đồ án.
 
 > **Giới hạn:** Đây là phần mềm nghiên cứu học tập, không phải thiết bị y tế, không thay thế chẩn đoán hoặc tư vấn của chuyên gia. Kết quả AI có thể sai và không được dùng làm căn cứ điều trị.
@@ -43,12 +86,53 @@ Trình duyệt
 - Không in OTP hoặc mật khẩu ra console/log.
 - **Trạng thái SMTP:** Hệ thống mặc định **fail-closed (HTTP 503)** khi chưa cấu hình SMTP. Toàn bộ kịch bản DB/API/UI Quên mật khẩu đã kiểm thử đạt trên môi trường Demo cô lập với fixture và mock `smtplib.SMTP`; **gửi Gmail SMTP thật chưa kiểm thử trực tuyến** do chưa cấu hình App Password trong `.env`/`.demo/.env`. Khi cần bật thật, thiết lập `PASSWORD_RESET_EMAIL_MODE=smtp`, `SMTP_HOST=smtp.gmail.com`, `SMTP_PORT=587`, `SMTP_FROM`, `SMTP_USERNAME`, `SMTP_PASSWORD`, `SMTP_STARTTLS=true`, `SMTP_USE_SSL=false` trong `.env` cục bộ (không commit).
 
+## Giao diện hệ thống (ảnh chụp thực tế từ dữ liệu mẫu tổng hợp)
+
+Tất cả ảnh dưới đây được chụp tự động bằng Playwright trên môi trường cô lập `MalariaAI_Package` với dữ liệu tổng hợp (`Quản trị viên Mẫu`, `Người dùng Mẫu`, `BS. Bác sĩ Mẫu` — không chứa thông tin cá nhân hoặc ảnh y tế thật):
+
+### 1. Đăng nhập hệ thống (`/login`)
+![Màn hình đăng nhập](docs/screenshots/01-login.png)
+
+### 2. Không gian Người dùng — Tổng quan, Lịch sử, Thống kê & Đánh giá mô hình AI
+![Tổng quan Người dùng](docs/screenshots/02-user-dashboard.png)
+![Lịch sử phân tích](docs/screenshots/03-user-history.png)
+![Thống kê phân tích](docs/screenshots/04-user-statistics.png)
+![Đánh giá mô hình MobileNetV2](docs/screenshots/05-model-evaluation.png)
+
+### 3. Không gian Bác sĩ — Tiếp nhận & Xem xét yêu cầu AI
+![Danh sách yêu cầu xem xét AI của Bác sĩ](docs/screenshots/06-doctor-reviews.png)
+
+### 4. Không gian Quản trị viên — Giám sát tổng quan & Phân quyền
+![Tổng quan Quản trị viên](docs/screenshots/07-admin-dashboard.png)
+
 ## Bắt đầu & Cài đặt
 
-Hướng dẫn cài đặt mới **trên Windows cục bộ** nằm tại [SETUP_GUIDE.md](SETUP_GUIDE.md). Hướng dẫn tạo schema và tài khoản runtime nằm tại [database/README.md](database/README.md).
+### Chạy nhanh bằng script tự động (Windows)
+
+```powershell
+# 1. Cài đặt venv Backend, build Frontend, khởi tạo database MalariaAI_Package & backend/.env
+.\scripts\setup_local.ps1
+
+# 2. (Tùy chọn) Tạo 3 tài khoản mẫu tổng hợp (Admin / User / Doctor) với mật khẩu ngẫu nhiên
+.\backend\.venv\Scripts\python.exe .\scripts\seed_sample_data.py --generate-passwords
+
+# 3. Khởi chạy hệ thống tại http://127.0.0.1:8000 (giao diện + API /docs)
+.\scripts\start_local.ps1
+```
+
+Hướng dẫn chi tiết cài đặt thủ công trên Windows nằm tại [SETUP_GUIDE.md](SETUP_GUIDE.md). Hướng dẫn tạo schema và tài khoản runtime nằm tại [database/README.md](database/README.md).
 
 - Bản cài mới dùng database riêng `MalariaAI_Package`. Tuyệt đối không chạy script cài đặt, migration hoặc kiểm thử ghi dữ liệu trên `MalariaAI_DB` chính.
 - Các tệp `.env.example` chỉ là mẫu; điền secret riêng cục bộ và không commit `.env`, `.demo/`, tệp `.dpapi`, sao lưu `.bak`, dataset hay model weights.
+
+## Phương án xem nhanh & Triển khai trực tuyến
+
+| Tiêu chí | Bản giới thiệu tĩnh (GitHub Pages — Miễn phí) | Website đầy đủ chức năng (Cloud / VM) | Cài đặt cục bộ tự động (Khuyến nghị chấm đồ án) |
+|---|---|---|---|
+| **Thành phần chạy** | HTML/CSS/ảnh giao diện tĩnh (`docs/`) | React + FastAPI + TensorFlow/MobileNetV2 + SQL Server | Toàn bộ React + FastAPI + SQL Server + MobileNetV2 |
+| **Chi phí** | 0 VNĐ | Cần cloud ~2 GB RAM cho TensorFlow + Azure SQL / managed SQL | 0 VNĐ trên Windows cục bộ |
+| **Phân tích ảnh AI / Đăng nhập SQL** | Không chạy được (chỉ xem giao diện & tài liệu) | Có (nếu bổ sung font Linux cho PDF & xác minh bản quyền weight) | Có đầy đủ (bao gồm Grad-CAM & xuất PDF/Excel/CSV) |
+| **Rủi ro bảo mật / bản quyền** | An toàn (không lộ DB chính, không chứa `.keras`/dataset) | Cần rà soát giấy phép phân phối trọng số trước khi đưa lên server công cộng | An toàn (tách biệt hoàn toàn `MalariaAI_DB` chính) |
 
 ## Mô hình, dữ liệu và giới hạn quyền sử dụng
 
@@ -66,4 +150,4 @@ Gói mã nguồn trên GitHub không kèm dataset, ảnh mẫu, pretrained weigh
 
 ## Trạng thái repository
 
-Repository `https://github.com/mih49935-ui/MALARIA-VISION-AI` được giữ ở chế độ **Private** để phục vụ bàn giao học tập. Không đưa credentials, `.env`, dữ liệu cá nhân, backup database, dataset hoặc model weights chưa xác minh quyền phân phối vào commit.
+Repository `https://github.com/mih49935-ui/MALARIA-VISION-AI` phục vụ nộp Đồ án 2 qua GitHub (chủ sở hữu kiểm soát chế độ Public/Private trực tiếp trên GitHub). Tuyệt đối không đưa mật khẩu thật, API key, JWT secret, `.env`, dữ liệu cá nhân, backup database, dataset hoặc model weights chưa xác minh quyền phân phối vào commit.
