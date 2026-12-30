@@ -2,8 +2,14 @@
 
 ## 🔗 Liên kết hệ thống
 
+
+
+- **Website Demo:** [Truy cập MALARIA VISION AI](https://malaria-vision-ai.onrender.com)
 - **Mã nguồn GitHub:** https://github.com/mih49935-ui/MALARIA-VISION-AI
-- **Trạng thái triển khai:** Bản web đầy đủ chức năng chạy cục bộ (React + FastAPI + SQL Server + MobileNetV2). Chưa triển khai full-stack trực tuyến; xem mục **Phương án xem nhanh & Triển khai** bên dưới.
+- **Trạng thái triển khai:** Đã triển khai trực tuyến trên Render. Chức năng AI đang được kiểm thử độ ổn định.
+
+> Lưu ý: Website có thể mất khoảng 50 giây hoặc lâu hơn để khởi động do sử dụng máy chủ miễn phí.
+
 
 ## 🔑 Tài khoản mẫu cục bộ (không công khai mật khẩu thật)
 
