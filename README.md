@@ -17,9 +17,9 @@
 
 | Vai trò | Email mẫu cục bộ (`MalariaAI_Package`) | Cách tạo mật khẩu an toàn |
 |---|---|---|
-| Admin | `admin.sample@example.com` | Tự sinh ngẫu nhiên khi chạy `scripts/seed_sample_data.py --generate-passwords` |
-| User | `user.sample@example.com` | Tự sinh ngẫu nhiên khi chạy `scripts/seed_sample_data.py --generate-passwords` |
-| Doctor | `doctor.sample@example.com` | Tự sinh ngẫu nhiên khi chạy `scripts/seed_sample_data.py --generate-passwords` |
+| Admin | `admin.sample@example.com` | Tự sinh ngẫu nhiên khi chạy `Abc@12345` |
+| User | `user.sample@example.com` | Tự sinh ngẫu nhiên khi chạy `Abc@12345` |
+| Doctor | `doctor.sample@example.com` | Tự sinh ngẫu nhiên khi chạy `Abc@12345` |
 
 ---
 
