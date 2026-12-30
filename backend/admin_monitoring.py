@@ -1,4 +1,4 @@
-﻿"""Aggregate and service health data for the Admin workspace."""
+"""Aggregate and service health data for the Admin workspace."""
 from datetime import datetime, timedelta, timezone
 from tempfile import TemporaryFile
 
@@ -72,42 +72,41 @@ def status_counts(cursor, query, statuses):
 def dashboard_counts(cursor, now):
     accounts = dict.fromkeys(("total", "admin", "user", "doctor", "active", "inactive"), 0)
     for role, active, count in cursor.execute(
-        "SELECT LOWER(LTRIM(RTRIM(Role))), IsActive, COUNT_BIG(*) FROM dbo.Users "
-        "GROUP BY LOWER(LTRIM(RTRIM(Role))), IsActive"
+        'SELECT LOWER(BTRIM("Role")), "IsActive", COUNT(*) FROM dbo."Users" '
+        'GROUP BY LOWER(BTRIM("Role")), "IsActive"'
     ).fetchall():
         accounts["total"] += count
         if role in ("admin", "user", "doctor"):
             accounts[role] += count
         accounts["active" if active else "inactive"] += count
 
-    doctors = status_counts(cursor, "SELECT d.VerificationStatus, COUNT_BIG(*) FROM dbo.DoctorProfiles d "
-                            "JOIN dbo.Users u ON u.UserID=d.UserID WHERE u.Role='Doctor' "
-                            "GROUP BY d.VerificationStatus", ("PENDING", "VERIFIED", "REJECTED", "REVOKED"))
+    doctors = status_counts(cursor, 'SELECT d."VerificationStatus", COUNT(*) FROM dbo."DoctorProfiles" d '
+                            'JOIN dbo."Users" u ON u."UserID"=d."UserID" WHERE u."Role"=\'Doctor\' '
+                            'GROUP BY d."VerificationStatus"', ("PENDING", "VERIFIED", "REJECTED", "REVOKED"))
     row = cursor.execute(
-        f"SELECT COUNT_BIG(*), COUNT_BIG(CASE WHEN Status='success' THEN 1 END), "
-        "COUNT_BIG(CASE WHEN Status='success' AND Prediction='Parasitized' THEN 1 END), "
-        "COUNT_BIG(CASE WHEN Status='success' AND Prediction='Uninfected' THEN 1 END) FROM dbo.AnalysisHistory"
+        'SELECT COUNT(*), COUNT(CASE WHEN "Status"=\'success\' THEN 1 END), '
+        'COUNT(CASE WHEN "Status"=\'success\' AND "Prediction"=\'Parasitized\' THEN 1 END), '
+        'COUNT(CASE WHEN "Status"=\'success\' AND "Prediction"=\'Uninfected\' THEN 1 END) FROM dbo."AnalysisHistory"'
     ).fetchone()
     total, success, parasitized, uninfected = row
     analyses = {"total": total, "success": success, "parasitized": parasitized, "uninfected": uninfected}
-    requests = status_counts(cursor, "SELECT Status, COUNT_BIG(*) FROM dbo.ReviewRequests GROUP BY Status",
+    requests = status_counts(cursor, 'SELECT "Status", COUNT(*) FROM dbo."ReviewRequests" GROUP BY "Status"',
                              ("PENDING", "IN_REVIEW", "COMPLETED", "REJECTED", "CANCELLED"))
 
-    # Older schemas store only published responses.
     modern_reviews = cursor.execute(
-        "SELECT COL_LENGTH('dbo.ReviewResponses', 'ResponseStatus')"
+        "SELECT 1 FROM information_schema.columns WHERE table_schema='dbo' AND table_name='ReviewResponses' AND column_name='ResponseStatus'"
     ).fetchval() is not None
     responses = status_counts(cursor, (
-        "SELECT ResponseStatus, COUNT_BIG(*) FROM dbo.ReviewResponses GROUP BY ResponseStatus"
-        if modern_reviews else "SELECT 'SENT', COUNT_BIG(*) FROM dbo.ReviewResponses"
+        'SELECT "ResponseStatus", COUNT(*) FROM dbo."ReviewResponses" GROUP BY "ResponseStatus"'
+        if modern_reviews else 'SELECT \'SENT\', COUNT(*) FROM dbo."ReviewResponses"'
     ), ("DRAFT", "SENT"))
     message_threads, messages = cursor.execute(
-        "SELECT COUNT(DISTINCT RequestID), COUNT_BIG(*) FROM dbo.ConsultationMessages"
+        'SELECT COUNT(DISTINCT "RequestID"), COUNT(*) FROM dbo."ConsultationMessages"'
     ).fetchone()
-    opened = cursor.execute("SELECT COUNT_BIG(*) FROM dbo.ReviewRequests WHERE AcceptedAt IS NOT NULL").fetchval()
-    shares = int(cursor.execute("SELECT COUNT_BIG(*) FROM dbo.AnalysisShares").fetchval() or 0)
+    opened = cursor.execute('SELECT COUNT(*) FROM dbo."ReviewRequests" WHERE "AcceptedAt" IS NOT NULL').fetchval()
+    shares = int(cursor.execute('SELECT COUNT(*) FROM dbo."AnalysisShares"').fetchval() or 0)
     overdue_requests = int(cursor.execute(
-        "SELECT COUNT_BIG(*) FROM dbo.ReviewRequests WHERE IsOpen=1 AND CreatedAt<DATEADD(day,-7,SYSUTCDATETIME())"
+        'SELECT COUNT(*) FROM dbo."ReviewRequests" WHERE "IsOpen"=1 AND "CreatedAt"<((CURRENT_TIMESTAMP AT TIME ZONE \'UTC\') - INTERVAL \'7 days\')'
     ).fetchval() or 0)
     return {
         "accounts": accounts,
@@ -134,18 +133,20 @@ def activity_counts(cursor, now, modern_reviews):
         "month": months,
     }
     first_day = min(starts[0] for starts in periods.values())
+    first_dt = datetime.combine(first_day, datetime.min.time())
+    end_dt = now.replace(tzinfo=None)
     sources = (
-        ("accounts", "dbo.Users", "CreatedAt", ""),
-        ("analyses", "dbo.AnalysisHistory", "AnalyzedAt", " AND Status='success'"),
-        ("review_requests", "dbo.ReviewRequests", "CreatedAt", ""),
-        ("professional_reviews", "dbo.ReviewResponses", "COALESCE(SentAt, CreatedAt)" if modern_reviews else "CreatedAt",
-         " AND ResponseStatus='SENT'" if modern_reviews else ""),
-        ("conversations", "dbo.ReviewRequests", "AcceptedAt", ""),
-        ("messages", "dbo.ConsultationMessages", "CreatedAt", ""),
-        ("audit_events", "dbo.AuditLogs", "CreatedAt", ""),
+        ("accounts", 'dbo."Users"', '"CreatedAt"', ""),
+        ("analyses", 'dbo."AnalysisHistory"', '"AnalyzedAt"', ' AND "Status"=\'success\''),
+        ("review_requests", 'dbo."ReviewRequests"', '"CreatedAt"', ""),
+        ("professional_reviews", 'dbo."ReviewResponses"', 'COALESCE("SentAt", "CreatedAt")' if modern_reviews else '"CreatedAt"',
+         ' AND "ResponseStatus"=\'SENT\'' if modern_reviews else ""),
+        ("conversations", 'dbo."ReviewRequests"', '"AcceptedAt"', ""),
+        ("messages", 'dbo."ConsultationMessages"', '"CreatedAt"', ""),
+        ("audit_events", 'dbo."AuditLogs"', '"CreatedAt"', ""),
     )
     query = " UNION ALL ".join(
-        f"SELECT '{event}', CAST({timestamp} AS date), COUNT_BIG(*) FROM {table} "
+        f"SELECT '{event}', CAST({timestamp} AS date), COUNT(*) FROM {table} "
         f"WHERE {timestamp}>=? AND {timestamp}<=?{condition} GROUP BY CAST({timestamp} AS date)"
         for event, table, timestamp, condition in sources
     )
@@ -153,7 +154,7 @@ def activity_counts(cursor, now, modern_reviews):
         period: {start: dict.fromkeys((event for event, *_ in sources), 0) for start in starts}
         for period, starts in periods.items()
     }
-    for event, day, count in cursor.execute(query, (first_day, now.replace(tzinfo=None)) * len(sources)).fetchall():
+    for event, day, count in cursor.execute(query, (first_dt, end_dt) * len(sources)).fetchall():
         for period, start in (("day", day), ("week", day - timedelta(days=day.weekday())),
                               ("month", day.replace(day=1))):
             if start in counts[period]:

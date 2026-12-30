@@ -18,11 +18,11 @@ def find_evaluation_metadata(report: dict):
     with get_connection() as connection:
         cursor = connection.cursor()
         cursor.execute(
-            "SELECT TOP (1) e.EvaluationID,e.EvaluatedAt FROM dbo.ModelEvaluations e "
-            "JOIN dbo.AIModels m ON m.ModelID=e.ModelID "
-            "WHERE m.ModelName=? AND m.Version=? AND m.ModelPath=? "
-            "AND e.DatasetName=? AND e.TestSamples=? AND e.Accuracy=? AND e.RocAuc=? "
-            "ORDER BY e.EvaluatedAt DESC,e.EvaluationID DESC",
+            'SELECT e."EvaluationID",e."EvaluatedAt" FROM dbo."ModelEvaluations" e '
+            'JOIN dbo."AIModels" m ON m."ModelID"=e."ModelID" '
+            'WHERE m."ModelName"=? AND m."Version"=? AND m."ModelPath"=? '
+            'AND e."DatasetName"=? AND e."TestSamples"=? AND e."Accuracy"=? AND e."RocAuc"=? '
+            'ORDER BY e."EvaluatedAt" DESC,e."EvaluationID" DESC LIMIT 1',
             ("MobileNetV2", "1.0", str(CHECKPOINT_PATH), report["dataset_name"],
              report["test_samples"], report["accuracy"], report["roc_auc"]),
         )
@@ -45,9 +45,9 @@ def insert_evaluation(report: dict):
     with get_connection() as connection:
         cursor = connection.cursor()
         cursor.execute(
-            "SELECT EvaluationID FROM dbo.ModelEvaluations WITH (UPDLOCK,HOLDLOCK) "
-            "WHERE ModelID=? AND DatasetName=? AND TestSamples=? "
-            "AND Accuracy=? AND RocAuc=?",
+            'SELECT "EvaluationID" FROM dbo."ModelEvaluations" '
+            'WHERE "ModelID"=? AND "DatasetName"=? AND "TestSamples"=? '
+            'AND "Accuracy"=? AND "RocAuc"=? FOR UPDATE',
             (model_id, report["dataset_name"], report["test_samples"], report["accuracy"], report["roc_auc"]),
         )
         existing = cursor.fetchone()
@@ -55,12 +55,12 @@ def insert_evaluation(report: dict):
             return existing[0]
 
         cursor.execute(
-            "INSERT INTO dbo.ModelEvaluations "
-            "(ModelID,DatasetName,TestSamples,Accuracy,Precision,Recall,Specificity,F1Score,RocAuc,TestLoss,"
-            "TruePositive,TrueNegative,FalsePositive,FalseNegative,AverageInferenceTimeMs,EvaluatedAt,"
-            "ModelVersion,ClassificationThreshold,DatasetSeed,SplitDescription,ChartDirectory,ConfigurationJson) "
-            "OUTPUT INSERTED.EvaluationID VALUES "
-            "(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,SYSUTCDATETIME(),?,?,?,?,?,?)",
+            'INSERT INTO dbo."ModelEvaluations" '
+            '("ModelID","DatasetName","TestSamples","Accuracy","Precision","Recall","Specificity","F1Score","RocAuc","TestLoss",'
+            '"TruePositive","TrueNegative","FalsePositive","FalseNegative","AverageInferenceTimeMs","EvaluatedAt",'
+            '"ModelVersion","ClassificationThreshold","DatasetSeed","SplitDescription","ChartDirectory","ConfigurationJson") '
+            'VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,(CURRENT_TIMESTAMP AT TIME ZONE \'UTC\'),?,?,?,?,?,?) '
+            'RETURNING "EvaluationID"',
             (
                 model_id, report["dataset_name"], report["test_samples"], report["accuracy"], report["precision"],
                 report["recall"], report["specificity"], report["f1_score"], report["roc_auc"], report["test_loss"],
@@ -79,10 +79,10 @@ def get_evaluation_history(limit=20):
     with get_connection() as connection:
         cursor = connection.cursor()
         cursor.execute(
-            "SELECT TOP (?) EvaluationID,ModelID,DatasetName,TestSamples,Accuracy,Precision,Recall,Specificity,"
-            "F1Score,RocAuc,TestLoss,TruePositive,TrueNegative,FalsePositive,FalseNegative,"
-            "AverageInferenceTimeMs,EvaluatedAt,ModelVersion,ClassificationThreshold,DatasetSeed,SplitDescription,ChartDirectory "
-            "FROM dbo.ModelEvaluations ORDER BY EvaluatedAt DESC",
+            'SELECT "EvaluationID","ModelID","DatasetName","TestSamples","Accuracy","Precision","Recall","Specificity",'
+            '"F1Score","RocAuc","TestLoss","TruePositive","TrueNegative","FalsePositive","FalseNegative",'
+            '"AverageInferenceTimeMs","EvaluatedAt","ModelVersion","ClassificationThreshold","DatasetSeed","SplitDescription","ChartDirectory" '
+            'FROM dbo."ModelEvaluations" ORDER BY "EvaluatedAt" DESC LIMIT ?',
             (limit,),
         )
         rows = cursor.fetchall()
@@ -94,10 +94,10 @@ def get_evaluation(evaluation_id: int):
     with get_connection() as connection:
         cursor = connection.cursor()
         cursor.execute(
-            "SELECT EvaluationID,ModelID,DatasetName,TestSamples,Accuracy,Precision,Recall,Specificity,"
-            "F1Score,RocAuc,TestLoss,TruePositive,TrueNegative,FalsePositive,FalseNegative,"
-            "AverageInferenceTimeMs,EvaluatedAt,ModelVersion,ClassificationThreshold,DatasetSeed,SplitDescription,ChartDirectory,ConfigurationJson "
-            "FROM dbo.ModelEvaluations WHERE EvaluationID=?",
+            'SELECT "EvaluationID","ModelID","DatasetName","TestSamples","Accuracy","Precision","Recall","Specificity",'
+            '"F1Score","RocAuc","TestLoss","TruePositive","TrueNegative","FalsePositive","FalseNegative",'
+            '"AverageInferenceTimeMs","EvaluatedAt","ModelVersion","ClassificationThreshold","DatasetSeed","SplitDescription","ChartDirectory","ConfigurationJson" '
+            'FROM dbo."ModelEvaluations" WHERE "EvaluationID"=?',
             (evaluation_id,),
         )
         row = cursor.fetchone()

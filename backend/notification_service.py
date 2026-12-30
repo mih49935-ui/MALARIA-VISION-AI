@@ -34,7 +34,7 @@ ADMIN_NOTICES = (DOCTOR_REGISTERED, DOCTOR_RESUBMITTED, ACCOUNT_CHANGED, ADMIN_A
 
 def notify_user(cursor, user_id, notice, *, request_id=None):
     cursor.execute(
-        "INSERT INTO dbo.Notifications(UserID,RequestID,Title,Content,NotificationType) VALUES (?,?,?,?,?)",
+        'INSERT INTO dbo."Notifications"("UserID","RequestID","Title","Content","NotificationType") VALUES (?,?,?,?,?)',
         user_id, request_id, notice.title, notice.content, notice.kind,
     )
 
@@ -42,32 +42,29 @@ def notify_user(cursor, user_id, notice, *, request_id=None):
 def broadcast_notice(cursor, notice, roles=("Admin",), *, cooldown_minutes=None, account_id=None, exclude_account=None):
     """Only callers with fixed templates may broadcast. An optional lock serializes retries."""
     if cooldown_minutes is not None:
-        lock = cursor.execute(
-            "IF @@TRANCOUNT=0 BEGIN TRANSACTION; DECLARE @result int; EXEC @result=sys.sp_getapplock "
-            "@Resource=?,@LockMode='Exclusive',@LockOwner='Transaction',@LockTimeout=5000; SELECT @result",
+        cursor.execute(
+            "SELECT pg_advisory_xact_lock(hashtext(?))",
             f"notification:{notice.kind}:{notice.title}",
-        ).fetchval()
-        if lock is None or lock < 0:
-            raise RuntimeError("Notification lock unavailable")
-    recipients = "u.Role IN (" + ",".join("?" for _ in roles) + ")"
+        )
+    recipients = 'u."Role" IN (' + ",".join("?" for _ in roles) + ")"
     params = [notice.title, notice.content, notice.kind, *roles]
     if account_id is not None:
-        recipients += " AND u.UserID=?"
+        recipients += ' AND u."UserID"=?'
         params.append(account_id)
     if exclude_account is not None:
-        recipients += " AND u.UserID<>?"
+        recipients += ' AND u."UserID"<>?'
         params.append(exclude_account)
     suppress = ""
     if cooldown_minutes is not None:
         suppress = (
-            " AND NOT EXISTS (SELECT 1 FROM dbo.Notifications n WHERE n.UserID=u.UserID "
-            "AND n.RequestID IS NULL AND n.NotificationType=? AND n.Title=? "
-            "AND n.CreatedAt>=DATEADD(minute,?,SYSUTCDATETIME()))"
+            ' AND NOT EXISTS (SELECT 1 FROM dbo."Notifications" n WHERE n."UserID"=u."UserID" '
+            'AND n."RequestID" IS NULL AND n."NotificationType"=? AND n."Title"=? '
+            'AND n."CreatedAt">=((CURRENT_TIMESTAMP AT TIME ZONE \'UTC\') - (? * INTERVAL \'1 minute\')))'
         )
-        params.extend((notice.kind, notice.title, -cooldown_minutes))
+        params.extend((notice.kind, notice.title, int(cooldown_minutes)))
     cursor.execute(
-        "INSERT INTO dbo.Notifications(UserID,Title,Content,NotificationType) "
-        f"SELECT u.UserID,?,?,? FROM dbo.Users u WHERE u.IsActive=1 AND {recipients}{suppress}",
+        'INSERT INTO dbo."Notifications"("UserID","Title","Content","NotificationType") '
+        f'SELECT u."UserID",?,?,? FROM dbo."Users" u WHERE u."IsActive"=1 AND {recipients}{suppress}',
         *params,
     )
     return cursor.rowcount

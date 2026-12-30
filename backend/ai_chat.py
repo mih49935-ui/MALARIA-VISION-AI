@@ -62,7 +62,7 @@ Với dấu hiệu nặng hoặc tình trạng khẩn cấp, khuyên người d�
 
 def _owned_session(cursor, session_id: int, user_id: int):
     cursor.execute(
-        "SELECT SessionID, UserID, Title FROM dbo.ChatSessions WHERE SessionID=? AND UserID=?",
+        'SELECT "SessionID", "UserID", "Title" FROM dbo."ChatSessions" WHERE "SessionID"=? AND "UserID"=?',
         (session_id, user_id),
     )
     return cursor.fetchone()
@@ -73,9 +73,9 @@ def _create_session(cursor, user_id: int, question: str):
     if not title:
         title = "Cuộc trò chuyện mới"
     cursor.execute(
-        "INSERT INTO dbo.ChatSessions (UserID, Title, CreatedAt, UpdatedAt) "
-        "OUTPUT INSERTED.SessionID, INSERTED.Title "
-        "VALUES (?, ?, SYSUTCDATETIME(), SYSUTCDATETIME())",
+        'INSERT INTO dbo."ChatSessions" ("UserID", "Title", "CreatedAt", "UpdatedAt") '
+        'VALUES (?, ?, (CURRENT_TIMESTAMP AT TIME ZONE \'UTC\'), (CURRENT_TIMESTAMP AT TIME ZONE \'UTC\')) '
+        'RETURNING "SessionID", "Title"',
         (user_id, title),
     )
     return cursor.fetchone()
@@ -213,8 +213,8 @@ def send_chat(data: ChatRequest, current_user=Depends(require_user_or_admin)):
             session_id = created[0]
 
         cursor.execute(
-            "INSERT INTO dbo.ChatMessages (SessionID, Role, Content, CreatedAt) "
-            "VALUES (?, 'user', ?, SYSUTCDATETIME())",
+            'INSERT INTO dbo."ChatMessages" ("SessionID", "Role", "Content", "CreatedAt") '
+            'VALUES (?, \'user\', ?, (CURRENT_TIMESTAMP AT TIME ZONE \'UTC\'))',
             (session_id, question),
         )
         connection.commit()
@@ -226,12 +226,12 @@ def send_chat(data: ChatRequest, current_user=Depends(require_user_or_admin)):
     with get_connection() as connection:
         cursor = connection.cursor()
         cursor.execute(
-            "INSERT INTO dbo.ChatMessages (SessionID, Role, Content, CreatedAt) "
-            "VALUES (?, 'assistant', ?, SYSUTCDATETIME())",
+            'INSERT INTO dbo."ChatMessages" ("SessionID", "Role", "Content", "CreatedAt") '
+            'VALUES (?, \'assistant\', ?, (CURRENT_TIMESTAMP AT TIME ZONE \'UTC\'))',
             (session_id, answer),
         )
         cursor.execute(
-            "UPDATE dbo.ChatSessions SET UpdatedAt=SYSUTCDATETIME() WHERE SessionID=? AND UserID=?",
+            'UPDATE dbo."ChatSessions" SET "UpdatedAt"=(CURRENT_TIMESTAMP AT TIME ZONE \'UTC\') WHERE "SessionID"=? AND "UserID"=?',
             (session_id, user_id),
         )
         connection.commit()
@@ -249,8 +249,8 @@ def list_sessions(current_user=Depends(require_user_or_admin)):
     with get_connection() as connection:
         cursor = connection.cursor()
         cursor.execute(
-            "SELECT SessionID, Title, CreatedAt, UpdatedAt FROM dbo.ChatSessions "
-            "WHERE UserID=? ORDER BY UpdatedAt DESC, SessionID DESC",
+            'SELECT "SessionID", "Title", "CreatedAt", "UpdatedAt" FROM dbo."ChatSessions" '
+            'WHERE "UserID"=? ORDER BY "UpdatedAt" DESC, "SessionID" DESC',
             (user_id,),
         )
         rows = cursor.fetchall()
@@ -279,8 +279,8 @@ def get_messages(session_id: int, current_user=Depends(require_user_or_admin)):
             raise HTTPException(status_code=404, detail="Không tìm thấy cuộc trò chuyện")
 
         cursor.execute(
-            "SELECT MessageID, Role, Content, CreatedAt FROM dbo.ChatMessages "
-            "WHERE SessionID=? ORDER BY CreatedAt ASC, MessageID ASC",
+            'SELECT "MessageID", "Role", "Content", "CreatedAt" FROM dbo."ChatMessages" '
+            'WHERE "SessionID"=? ORDER BY "CreatedAt" ASC, "MessageID" ASC',
             (session_id,),
         )
         rows = cursor.fetchall()
@@ -310,7 +310,7 @@ def delete_session(session_id: int, current_user=Depends(require_user_or_admin))
             raise HTTPException(status_code=404, detail="Không tìm thấy cuộc trò chuyện")
 
         cursor.execute(
-            "DELETE FROM dbo.ChatSessions WHERE SessionID=? AND UserID=?",
+            'DELETE FROM dbo."ChatSessions" WHERE "SessionID"=? AND "UserID"=?',
             (session_id, user_id),
         )
         deleted = cursor.rowcount

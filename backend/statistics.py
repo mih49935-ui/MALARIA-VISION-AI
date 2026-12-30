@@ -64,13 +64,13 @@ def get_advanced_statistics(
     current_user=Depends(require_user_or_admin),
 ):
     start, end = resolve_filter(date_from, date_to, range_filter)
-    conditions = ["h.UserID = ?", "h.Status = 'success'"]
+    conditions = ['h."UserID" = ?', 'h."Status" = \'success\'']
     params = [current_user["UserID"]]
     if start is not None:
-        conditions.append("h.AnalyzedAt >= ?")
+        conditions.append('h."AnalyzedAt" >= ?')
         params.append(start)
     if end is not None:
-        conditions.append("h.AnalyzedAt <= ?")
+        conditions.append('h."AnalyzedAt" <= ?')
         params.append(end)
     where_sql = " AND ".join(conditions)
 
@@ -79,32 +79,30 @@ def get_advanced_statistics(
             cursor = connection.cursor()
             summary = cursor.execute(
                 "SELECT COUNT(*), "
-                "SUM(CASE WHEN h.Prediction='Parasitized' THEN 1 ELSE 0 END), "
-                "SUM(CASE WHEN h.Prediction='Uninfected' THEN 1 ELSE 0 END), "
-                "AVG(CAST(h.Confidence AS float)) "
-                f"FROM dbo.AnalysisHistory h WHERE {where_sql}",
+                'SUM(CASE WHEN h."Prediction"=\'Parasitized\' THEN 1 ELSE 0 END), '
+                'SUM(CASE WHEN h."Prediction"=\'Uninfected\' THEN 1 ELSE 0 END), '
+                'AVG(CAST(h."Confidence" AS double precision)) '
+                f'FROM dbo."AnalysisHistory" h WHERE {where_sql}',
                 tuple(params),
             ).fetchone()
             total, parasitized, uninfected = (int(summary[index] or 0) for index in range(3))
             average_confidence = summary[3]
 
-            formats = {"by_day": "%Y-%m-%d", "by_month": "%Y-%m", "by_year": "%Y"}
+            formats = {"by_day": "YYYY-MM-DD", "by_month": "YYYY-MM", "by_year": "YYYY"}
             series = {}
-            for key, fmt in formats.items():
-                # SQL Server style 23 gives yyyy-mm-dd; explicit substrings aggregate month/year.
-                width = {"by_day": 10, "by_month": 7, "by_year": 4}[key]
-                period_expression = f"CONVERT(varchar({width}), h.AnalyzedAt, 23)"
+            for key, pg_fmt in formats.items():
+                period_expression = f"TO_CHAR(h.\"AnalyzedAt\", '{pg_fmt}')"
                 rows = cursor.execute(
-                    f"SELECT {period_expression}, COUNT(*), AVG(CAST(h.Confidence AS float)) "
-                    f"FROM dbo.AnalysisHistory h WHERE {where_sql} AND h.AnalyzedAt IS NOT NULL "
+                    f'SELECT {period_expression}, COUNT(*), AVG(CAST(h."Confidence" AS double precision)) '
+                    f'FROM dbo."AnalysisHistory" h WHERE {where_sql} AND h."AnalyzedAt" IS NOT NULL '
                     f"GROUP BY {period_expression} ORDER BY {period_expression}",
                     tuple(params),
                 ).fetchall()
                 prediction_rows = cursor.execute(
                     f"SELECT {period_expression}, "
-                    "SUM(CASE WHEN h.Prediction='Parasitized' THEN 1 ELSE 0 END), "
-                    "SUM(CASE WHEN h.Prediction='Uninfected' THEN 1 ELSE 0 END) "
-                    f"FROM dbo.AnalysisHistory h WHERE {where_sql} AND h.AnalyzedAt IS NOT NULL "
+                    'SUM(CASE WHEN h."Prediction"=\'Parasitized\' THEN 1 ELSE 0 END), '
+                    'SUM(CASE WHEN h."Prediction"=\'Uninfected\' THEN 1 ELSE 0 END) '
+                    f'FROM dbo."AnalysisHistory" h WHERE {where_sql} AND h."AnalyzedAt" IS NOT NULL '
                     f"GROUP BY {period_expression} ORDER BY {period_expression}",
                     tuple(params),
                 ).fetchall()

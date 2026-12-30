@@ -3,6 +3,17 @@ set -eu
 
 mkdir -p /app/backend/uploads/analysis /app/backend/uploads/gradcam /app/ai_training/models /tmp/.keras
 
+# Initialize PostgreSQL schema idempotently when DATABASE_URL or DB_SERVER is set
+if [ -n "${DATABASE_URL:-}" ] || [ -n "${DB_SERVER:-}" ]; then
+    python3 /app/scripts/init_render_postgres.py
+    if [ "${AUTO_SEED_SAMPLE:-false}" = "true" ] \
+        && [ -n "${SAMPLE_ADMIN_PASSWORD:-}" ] \
+        && [ -n "${SAMPLE_USER_PASSWORD:-}" ] \
+        && [ -n "${SAMPLE_DOCTOR_PASSWORD:-}" ]; then
+        python3 /app/scripts/seed_sample_data.py --allow-render-db --env-passwords
+    fi
+fi
+
 CHECKPOINT_TARGET="/app/ai_training/models/malaria_mobilenetv2.keras"
 
 # Optional authorized runtime provisioning for MobileNetV2 checkpoint

@@ -9,9 +9,9 @@ def get_owned_gradcam_record(user_id: int, analysis_id: int):
     with get_connection() as connection:
         cursor = connection.cursor()
         cursor.execute(
-            "SELECT TOP (1) GradCAMID,AnalysisID,ModelID,TargetClass,TargetLayer,"
-            "HeatmapPath,OverlayPath,ProcessingTimeMs,CreatedAt,AlgorithmVersion "
-            "FROM dbo.GradCAMResults WHERE AnalysisID=? ORDER BY CreatedAt DESC",
+            'SELECT "GradCAMID","AnalysisID","ModelID","TargetClass","TargetLayer",'
+            '"HeatmapPath","OverlayPath","ProcessingTimeMs","CreatedAt","AlgorithmVersion" '
+            'FROM dbo."GradCAMResults" WHERE "AnalysisID"=? ORDER BY "CreatedAt" DESC LIMIT 1',
             (analysis_id,),
         )
         row = cursor.fetchone()
@@ -33,8 +33,8 @@ def insert_or_update_gradcam_result(record: dict):
     with get_connection() as connection:
         cursor = connection.cursor()
         cursor.execute(
-            "SELECT GradCAMID FROM dbo.GradCAMResults "
-            "WHERE AnalysisID=? AND ModelID=? AND TargetClass=? AND TargetLayer=? AND AlgorithmVersion=?",
+            'SELECT "GradCAMID" FROM dbo."GradCAMResults" '
+            'WHERE "AnalysisID"=? AND "ModelID"=? AND "TargetClass"=? AND "TargetLayer"=? AND "AlgorithmVersion"=?',
             (
                 record["AnalysisID"], record["ModelID"], record["TargetClass"],
                 record["TargetLayer"], record["AlgorithmVersion"],
@@ -44,16 +44,16 @@ def insert_or_update_gradcam_result(record: dict):
 
         if existing:
             cursor.execute(
-                "UPDATE dbo.GradCAMResults SET HeatmapPath=?,OverlayPath=?,ProcessingTimeMs=?,CreatedAt=SYSUTCDATETIME() "
-                "WHERE GradCAMID=?",
+                'UPDATE dbo."GradCAMResults" SET "HeatmapPath"=?,"OverlayPath"=?,"ProcessingTimeMs"=?,"CreatedAt"=(CURRENT_TIMESTAMP AT TIME ZONE \'UTC\') '
+                'WHERE "GradCAMID"=?',
                 (record["HeatmapPath"], record["OverlayPath"], record["ProcessingTimeMs"], existing[0]),
             )
         else:
             cursor.execute(
-                "INSERT INTO dbo.GradCAMResults "
-                "(AnalysisID,ModelID,TargetClass,TargetLayer,HeatmapPath,OverlayPath,ProcessingTimeMs,CreatedAt,AlgorithmVersion) "
-                "OUTPUT INSERTED.GradCAMID,INSERTED.CreatedAt "
-                "VALUES (?,?,?,?,?,?,?,SYSUTCDATETIME(),?)",
+                'INSERT INTO dbo."GradCAMResults" '
+                '("AnalysisID","ModelID","TargetClass","TargetLayer","HeatmapPath","OverlayPath","ProcessingTimeMs","CreatedAt","AlgorithmVersion") '
+                'VALUES (?,?,?,?,?,?,?,(CURRENT_TIMESTAMP AT TIME ZONE \'UTC\'),?) '
+                'RETURNING "GradCAMID","CreatedAt"',
                 (
                     record["AnalysisID"], record["ModelID"], record["TargetClass"], record["TargetLayer"],
                     record["HeatmapPath"], record["OverlayPath"], record["ProcessingTimeMs"], record["AlgorithmVersion"],

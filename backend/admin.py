@@ -75,12 +75,12 @@ def list_admin_users(
         raise HTTPException(status_code=400, detail="Bộ lọc trạng thái không hợp lệ")
 
     sort_map = {
-        "created_desc": "CreatedAt DESC, UserID DESC",
-        "created_asc": "CreatedAt ASC, UserID ASC",
-        "name_asc": "FullName ASC, UserID ASC",
-        "name_desc": "FullName DESC, UserID DESC",
-        "email_asc": "Email ASC, UserID ASC",
-        "email_desc": "Email DESC, UserID DESC",
+        "created_desc": '"CreatedAt" DESC, "UserID" DESC',
+        "created_asc": '"CreatedAt" ASC, "UserID" ASC',
+        "name_asc": '"FullName" ASC, "UserID" ASC',
+        "name_desc": '"FullName" DESC, "UserID" DESC',
+        "email_asc": '"Email" ASC, "UserID" ASC',
+        "email_desc": '"Email" DESC, "UserID" DESC',
     }
     order_by = sort_map.get(sort)
     if not order_by:
@@ -90,14 +90,14 @@ def list_admin_users(
     params = []
     term = search.strip()
     if term:
-        where.append("(CAST(UserID AS varchar(20)) LIKE ? OR FullName LIKE ? OR Email LIKE ?)")
+        where.append('(CAST("UserID" AS varchar(20)) ILIKE ? OR "FullName" ILIKE ? OR "Email" ILIKE ?)')
         pattern = f"%{term}%"
         params.extend([pattern, pattern, pattern])
     if role_filter != "all":
-        where.append("LOWER(LTRIM(RTRIM(Role)))=?")
+        where.append('LOWER(BTRIM("Role"))=?')
         params.append(role_filter)
     if status_filter != "all":
-        where.append("IsActive=?")
+        where.append('"IsActive"=?')
         params.append(1 if status_filter == "active" else 0)
 
     where_sql = " AND ".join(where)
@@ -106,13 +106,13 @@ def list_admin_users(
     try:
         with get_connection() as connection:
             cursor = connection.cursor()
-            cursor.execute(f"SELECT COUNT(*) FROM dbo.Users WHERE {where_sql}", tuple(params))
+            cursor.execute(f'SELECT COUNT(*) FROM dbo."Users" WHERE {where_sql}', tuple(params))
             total = int(cursor.fetchone()[0])
 
             query = (
-                "SELECT UserID, FullName, Email, Role, IsActive, CreatedAt, LastLoginAt, UpdatedAt "
-                f"FROM dbo.Users WHERE {where_sql} ORDER BY {order_by} "
-                "OFFSET ? ROWS FETCH NEXT ? ROWS ONLY"
+                'SELECT "UserID", "FullName", "Email", "Role", "IsActive", "CreatedAt", "LastLoginAt", "UpdatedAt" '
+                f'FROM dbo."Users" WHERE {where_sql} ORDER BY {order_by} '
+                "OFFSET ? LIMIT ?"
             )
             cursor.execute(query, tuple(params + [offset, page_size]))
             rows = cursor.fetchall()
@@ -146,8 +146,8 @@ def get_admin_user_detail(user_id: int, current_user=Depends(require_admin)):
         with get_connection() as connection:
             cursor = connection.cursor()
             cursor.execute(
-                "SELECT UserID, FullName, Email, Role, IsActive, CreatedAt, UpdatedAt, LastLoginAt "
-                "FROM dbo.Users WHERE UserID=?",
+                'SELECT "UserID", "FullName", "Email", "Role", "IsActive", "CreatedAt", "UpdatedAt", "LastLoginAt" '
+                'FROM dbo."Users" WHERE "UserID"=?',
                 (user_id,),
             )
             row = cursor.fetchone()
@@ -173,7 +173,7 @@ def lock_account_change(cursor, current_id):
     cursor.execute("SET TRANSACTION ISOLATION LEVEL SERIALIZABLE")
     # Recheck the actor in the same transaction as the account mutation.
     actor = cursor.execute(
-        "SELECT Role, IsActive FROM dbo.Users WITH (UPDLOCK,HOLDLOCK) WHERE UserID=?", current_id,
+        'SELECT "Role", "IsActive" FROM dbo."Users" WHERE "UserID"=? FOR UPDATE', current_id,
     ).fetchone()
     if not actor or not actor[1]:
         raise HTTPException(status_code=401, detail="Phiên đăng nhập không hợp lệ")
@@ -201,7 +201,7 @@ def patch_admin_user_status(user_id: int, data: AccountStatusUpdate, current_use
             cursor = connection.cursor()
             lock_account_change(cursor, current_id)
             cursor.execute(
-                "SELECT Role, IsActive FROM dbo.Users WITH (UPDLOCK,HOLDLOCK) WHERE UserID=?",
+                'SELECT "Role", "IsActive" FROM dbo."Users" WHERE "UserID"=? FOR UPDATE',
                 (user_id,),
             )
             target = cursor.fetchone()
@@ -213,8 +213,8 @@ def patch_admin_user_status(user_id: int, data: AccountStatusUpdate, current_use
             target_active = bool(target[1])
             if target_role == "Admin" and target_active and not data.is_active:
                 cursor.execute(
-                    "SELECT COUNT(*) FROM dbo.Users WITH (UPDLOCK,HOLDLOCK) "
-                    "WHERE IsActive=1 AND LOWER(LTRIM(RTRIM(Role)))='admin'"
+                    'SELECT COUNT(*) FROM dbo."Users" '
+                    'WHERE "IsActive"=1 AND LOWER(BTRIM("Role"))=\'admin\''
                 )
                 active_admin_count = int(cursor.fetchone()[0])
                 if active_admin_count <= 1:
@@ -225,7 +225,7 @@ def patch_admin_user_status(user_id: int, data: AccountStatusUpdate, current_use
                 return {"message": "Trạng thái tài khoản đã cập nhật", "user_id": user_id, "is_active": data.is_active}
 
             cursor.execute(
-                "UPDATE dbo.Users SET IsActive=?, UpdatedAt=SYSUTCDATETIME() WHERE UserID=?",
+                'UPDATE dbo."Users" SET "IsActive"=?, "UpdatedAt"=(CURRENT_TIMESTAMP AT TIME ZONE \'UTC\') WHERE "UserID"=?',
                 (1 if data.is_active else 0, user_id),
             )
             if cursor.rowcount != 1:
@@ -262,7 +262,7 @@ def patch_admin_user_role(user_id: int, data: AccountRoleUpdate, current_user=De
             cursor = connection.cursor()
             lock_account_change(cursor, current_id)
             cursor.execute(
-                "SELECT Role, IsActive FROM dbo.Users WITH (UPDLOCK,HOLDLOCK) WHERE UserID=?",
+                'SELECT "Role", "IsActive" FROM dbo."Users" WHERE "UserID"=? FOR UPDATE',
                 (user_id,),
             )
             target = cursor.fetchone()
@@ -274,8 +274,8 @@ def patch_admin_user_role(user_id: int, data: AccountRoleUpdate, current_user=De
             target_active = bool(target[1])
             if target_role == "Admin" and target_active and role in {"User", "Doctor"}:
                 cursor.execute(
-                    "SELECT COUNT(*) FROM dbo.Users WITH (UPDLOCK,HOLDLOCK) "
-                    "WHERE IsActive=1 AND LOWER(LTRIM(RTRIM(Role)))='admin'"
+                    'SELECT COUNT(*) FROM dbo."Users" '
+                    'WHERE "IsActive"=1 AND LOWER(BTRIM("Role"))=\'admin\''
                 )
                 active_admin_count = int(cursor.fetchone()[0])
                 if active_admin_count <= 1:
@@ -286,7 +286,7 @@ def patch_admin_user_role(user_id: int, data: AccountRoleUpdate, current_user=De
                 return {"message": "Vai trò tài khoản đã cập nhật", "user_id": user_id, "role": role}
 
             cursor.execute(
-                "UPDATE dbo.Users SET Role=?, UpdatedAt=SYSUTCDATETIME() WHERE UserID=?",
+                'UPDATE dbo."Users" SET "Role"=?, "UpdatedAt"=(CURRENT_TIMESTAMP AT TIME ZONE \'UTC\') WHERE "UserID"=?',
                 (role, user_id),
             )
             if cursor.rowcount != 1:
@@ -294,10 +294,10 @@ def patch_admin_user_role(user_id: int, data: AccountRoleUpdate, current_user=De
                 raise HTTPException(status_code=409, detail="Không thể cập nhật quyền tài khoản")
             if "Doctor" in (target_role, role):
                 cursor.execute("""
-                    UPDATE dbo.DoctorProfiles SET VerificationStatus='REVOKED',
-                        VerifiedBy=NULL, VerifiedAt=NULL, UpdatedAt=SYSUTCDATETIME(),
-                        VerificationNote=N'Thay đổi vai trò. Vui lòng gửi lại hồ sơ để xét duyệt.'
-                    WHERE UserID=? AND VerificationStatus='VERIFIED'
+                    UPDATE dbo."DoctorProfiles" SET "VerificationStatus"='REVOKED',
+                        "VerifiedBy"=NULL, "VerifiedAt"=NULL, "UpdatedAt"=(CURRENT_TIMESTAMP AT TIME ZONE 'UTC'),
+                        "VerificationNote"='Thay đổi vai trò. Vui lòng gửi lại hồ sơ để xét duyệt.'
+                    WHERE "UserID"=? AND "VerificationStatus"='VERIFIED'
                 """, user_id)
                 if cursor.rowcount:
                     insert_audit_log(cursor, current_id, "DOCTOR_REVOKE", "DoctorManagement",
@@ -318,21 +318,21 @@ def audit_log_stats(current_user=Depends(require_admin)):
     try:
         with get_connection() as connection:
             cursor=connection.cursor()
-            cursor.execute("SELECT COUNT(*) FROM dbo.AuditLogs")
+            cursor.execute('SELECT COUNT(*) FROM dbo."AuditLogs"')
             total=int(cursor.fetchone()[0])
-            cursor.execute("SELECT COUNT(*) FROM dbo.AuditLogs WHERE LOWER(Status)='success'")
+            cursor.execute('SELECT COUNT(*) FROM dbo."AuditLogs" WHERE LOWER("Status")=\'success\'')
             success=int(cursor.fetchone()[0])
-            cursor.execute("SELECT COUNT(*) FROM dbo.AuditLogs WHERE LOWER(Status)='failure'")
+            cursor.execute('SELECT COUNT(*) FROM dbo."AuditLogs" WHERE LOWER("Status")=\'failure\'')
             failed=int(cursor.fetchone()[0])
-            cursor.execute("SELECT COUNT(*) FROM dbo.AuditLogs WHERE CAST(CreatedAt AS date)=CAST(SYSUTCDATETIME() AS date)")
+            cursor.execute('SELECT COUNT(*) FROM dbo."AuditLogs" WHERE CAST("CreatedAt" AS date)=CAST((CURRENT_TIMESTAMP AT TIME ZONE \'UTC\') AS date)')
             today=int(cursor.fetchone()[0])
     except Exception:
         raise HTTPException(status_code=503,detail="Không thể thống kê nhật ký")
     return {"total":total,"success":success,"failure":failed,"today":today}
 
 
-AUDIT_COLUMNS = "a.LogID,a.UserID,u.Role,a.Action,a.Module,a.Description,a.Status,a.CreatedAt"
-AUDIT_SOURCE = " FROM dbo.AuditLogs a LEFT JOIN dbo.Users u ON u.UserID=a.UserID"
+AUDIT_COLUMNS = 'a."LogID",a."UserID",u."Role",a."Action",a."Module",a."Description",a."Status",a."CreatedAt"'
+AUDIT_SOURCE = ' FROM dbo."AuditLogs" a LEFT JOIN dbo."Users" u ON u."UserID"=a."UserID"'
 
 
 def audit_description(action, description):
@@ -396,20 +396,20 @@ def list_audit_logs(
     where = ["1=1"]
     params = []
     if term := search.strip():
-        pattern = "%" + term.replace("~", "~~").replace("%", "~%").replace("_", "~_").replace("[", "~[") + "%"
+        pattern = "%" + term.replace("~", "~~").replace("%", "~%").replace("_", "~_") + "%"
         where.append("(" + " OR ".join(
-            f"{column} LIKE ? ESCAPE '~'" for column in
-            ("CAST(a.LogID AS varchar(20))", "CAST(a.UserID AS varchar(20))", "a.Action", "a.Module")
+            f"{column} ILIKE ? ESCAPE '~'" for column in
+            ('CAST(a."LogID" AS varchar(20))', 'CAST(a."UserID" AS varchar(20))', 'a."Action"', 'a."Module"')
         ) + ")")
         params.extend([pattern] * 4)
-    for column, value in (("a.Module", module), ("a.Action", action), ("a.Status", status)):
+    for column, value in (('a."Module"', module), ('a."Action"', action), ('a."Status"', status)):
         if value.strip().lower() != "all":
             where.append(f"LOWER({column})=?")
             params.append(value.strip().lower())
     if role == "system":
-        where.append("a.UserID IS NULL")
+        where.append('a."UserID" IS NULL')
     elif role != "all":
-        where.append("LOWER(LTRIM(RTRIM(u.Role)))=?")
+        where.append('LOWER(BTRIM(u."Role"))=?')
         params.append(role)
 
     start, _ = audit_date(date_from)
@@ -417,20 +417,20 @@ def list_audit_logs(
     if start and end and (end < start or exclusive and end == start):
         raise HTTPException(status_code=400, detail="Khoảng thời gian nhật ký không hợp lệ")
     if start:
-        where.append("a.CreatedAt>=?")
+        where.append('a."CreatedAt">=?')
         params.append(start)
     if end:
-        where.append("a.CreatedAt<?" if exclusive else "a.CreatedAt<=?")
+        where.append('a."CreatedAt"<?' if exclusive else 'a."CreatedAt"<=?')
         params.append(end)
 
     source = AUDIT_SOURCE + " WHERE " + " AND ".join(where)
-    order = "a.CreatedAt DESC,a.LogID DESC" if sort == "created_desc" else "a.CreatedAt ASC,a.LogID ASC"
+    order = 'a."CreatedAt" DESC,a."LogID" DESC' if sort == "created_desc" else 'a."CreatedAt" ASC,a."LogID" ASC'
     try:
         with get_connection() as connection:
             cursor = connection.cursor()
-            total = cursor.execute("SELECT COUNT_BIG(*)" + source, params).fetchval()
+            total = cursor.execute("SELECT COUNT(*)" + source, params).fetchval()
             rows = cursor.execute(
-                f"SELECT {AUDIT_COLUMNS}{source} ORDER BY {order} OFFSET ? ROWS FETCH NEXT ? ROWS ONLY",
+                f"SELECT {AUDIT_COLUMNS}{source} ORDER BY {order} OFFSET ? LIMIT ?",
                 [*params, (page - 1) * page_size, page_size],
             ).fetchall()
     except Exception:
@@ -446,7 +446,7 @@ def get_audit_log_detail(log_id: int, current_user=Depends(require_admin)):
     try:
         with get_connection() as connection:
             row = connection.cursor().execute(
-                f"SELECT {AUDIT_COLUMNS}{AUDIT_SOURCE} WHERE a.LogID=?", log_id,
+                f'SELECT {AUDIT_COLUMNS}{AUDIT_SOURCE} WHERE a."LogID"=?', log_id,
             ).fetchone()
     except Exception:
         raise HTTPException(status_code=503, detail="Không thể truy vấn nhật ký")
@@ -460,15 +460,15 @@ def admin_security(current_user=Depends(require_admin)):
     try:
         with get_connection() as connection:
             cursor=connection.cursor()
-            cursor.execute("SELECT COUNT(*) FROM dbo.Users WHERE IsActive=1")
+            cursor.execute('SELECT COUNT(*) FROM dbo."Users" WHERE "IsActive"=1')
             active=int(cursor.fetchone()[0])
-            cursor.execute("SELECT COUNT(*) FROM dbo.Users WHERE IsActive=0")
+            cursor.execute('SELECT COUNT(*) FROM dbo."Users" WHERE "IsActive"=0')
             inactive=int(cursor.fetchone()[0])
-            cursor.execute("SELECT COUNT(*) FROM dbo.AuditLogs WHERE LOWER(Action)='login_failed' AND CAST(CreatedAt AS date)=CAST(SYSUTCDATETIME() AS date)")
+            cursor.execute('SELECT COUNT(*) FROM dbo."AuditLogs" WHERE LOWER("Action")=\'login_failed\' AND CAST("CreatedAt" AS date)=CAST((CURRENT_TIMESTAMP AT TIME ZONE \'UTC\') AS date)')
             failed_today=int(cursor.fetchone()[0])
-            cursor.execute("SELECT COUNT(*) FROM dbo.AuditLogs WHERE LOWER(Module)=LOWER('Security') AND CAST(CreatedAt AS date)=CAST(SYSUTCDATETIME() AS date)")
+            cursor.execute('SELECT COUNT(*) FROM dbo."AuditLogs" WHERE LOWER("Module")=LOWER(\'Security\') AND CAST("CreatedAt" AS date)=CAST((CURRENT_TIMESTAMP AT TIME ZONE \'UTC\') AS date)')
             security_today=int(cursor.fetchone()[0])
-            cursor.execute("SELECT TOP 8 LogID,Action,Module,Status,Description,CreatedAt FROM dbo.AuditLogs WHERE LOWER(Action) IN ('login_failed','login_rate_limited','logout','update_user_status','update_user_role') OR LOWER(Status)='failure' ORDER BY CreatedAt DESC")
+            cursor.execute('SELECT "LogID","Action","Module","Status","Description","CreatedAt" FROM dbo."AuditLogs" WHERE LOWER("Action") IN (\'login_failed\',\'login_rate_limited\',\'logout\',\'update_user_status\',\'update_user_role\') OR LOWER("Status")=\'failure\' ORDER BY "CreatedAt" DESC LIMIT 8')
             rows=cursor.fetchall()
     except Exception:
         raise HTTPException(status_code=503,detail="Không thể lấy dữ liệu bảo mật")

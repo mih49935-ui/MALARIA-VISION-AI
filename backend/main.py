@@ -158,12 +158,12 @@ def test_database(current_user=Depends(get_current_user)):
 
     try:
         test_db_connection()
-        return {"status": "success", "database": "SQL Server"}
+        return {"status": "success", "database": "PostgreSQL"}
 
     except Exception:
         raise HTTPException(
             status_code=503,
-            detail="Khong the ket noi SQL Server"
+            detail="Khong the ket noi PostgreSQL"
         )
 
 

@@ -2,9 +2,8 @@ from datetime import datetime, timedelta
 from notification_service import CANCELLATION_CONFIRMED, notify_user
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, ConfigDict
-import pyodbc
 
-from db import get_connection, get_user_portal_overview
+from db import DBIntegrityError, get_connection, get_user_portal_overview
 import runtime_environment
 from security import require_user
 from rate_limits import RollingLimit
@@ -50,23 +49,23 @@ def list_eligible_doctors(
     current_user=Depends(require_user),
 ):
     conditions = [
-        "u.Role = 'Doctor'",
-        "u.IsActive = 1",
-        "d.IsActive = 1",
-        "d.VerificationStatus = 'VERIFIED'",
-        "(d.IsDemo = 0 OR ? = 1)",
+        'u."Role" = \'Doctor\'',
+        'u."IsActive" = 1',
+        'd."IsActive" = 1',
+        'd."VerificationStatus" = \'VERIFIED\'',
+        '(d."IsDemo" = 0 OR ? = 1)',
     ]
     params = [runtime_environment.DEMO_CLINICAL_ACCESS]
 
     if search.strip():
         pattern = f"%{search.strip()}%"
-        conditions.append("(d.FullName LIKE ? OR d.Specialization LIKE ? OR d.Workplace LIKE ?)")
+        conditions.append('(d."FullName" ILIKE ? OR d."Specialization" ILIKE ? OR d."Workplace" ILIKE ?)')
         params.extend([pattern, pattern, pattern])
     if specialization.strip():
-        conditions.append("d.Specialization LIKE ?")
+        conditions.append('d."Specialization" ILIKE ?')
         params.append(f"%{specialization.strip()}%")
     if workplace.strip():
-        conditions.append("d.Workplace LIKE ?")
+        conditions.append('d."Workplace" ILIKE ?')
         params.append(f"%{workplace.strip()}%")
 
     where_sql = " WHERE " + " AND ".join(conditions)
@@ -74,11 +73,11 @@ def list_eligible_doctors(
 
     with get_connection() as conn:
         cur = conn.cursor()
-        cur.execute("SELECT COUNT(*) FROM dbo.DoctorProfiles d INNER JOIN dbo.Users u ON u.UserID=d.UserID" + where_sql, tuple(params))
+        cur.execute('SELECT COUNT(*) FROM dbo."DoctorProfiles" d INNER JOIN dbo."Users" u ON u."UserID"=d."UserID"' + where_sql, tuple(params))
         total = int(cur.fetchone()[0])
         cur.execute(
-            "SELECT d.DoctorID,d.FullName,d.Specialization,d.Qualification,d.Workplace,d.YearsOfExperience,d.Biography,d.VerificationStatus,d.VerifiedAt,d.IsDemo "
-            "FROM dbo.DoctorProfiles d INNER JOIN dbo.Users u ON u.UserID=d.UserID" + where_sql + " ORDER BY d.UpdatedAt DESC,d.DoctorID DESC OFFSET ? ROWS FETCH NEXT ? ROWS ONLY",
+            'SELECT d."DoctorID",d."FullName",d."Specialization",d."Qualification",d."Workplace",d."YearsOfExperience",d."Biography",d."VerificationStatus",d."VerifiedAt",d."IsDemo" '
+            'FROM dbo."DoctorProfiles" d INNER JOIN dbo."Users" u ON u."UserID"=d."UserID"' + where_sql + ' ORDER BY d."UpdatedAt" DESC,d."DoctorID" DESC OFFSET ? LIMIT ?',
             tuple(params + [offset, page_size]),
         )
         rows = cur.fetchall()
@@ -112,9 +111,9 @@ def get_eligible_doctor_detail(doctor_id: int, current_user=Depends(require_user
     with get_connection() as conn:
         cur = conn.cursor()
         cur.execute(
-            "SELECT d.DoctorID,d.FullName,d.Specialization,d.Qualification,d.Workplace,d.YearsOfExperience,d.Biography,d.VerificationStatus,d.VerifiedAt,d.IsDemo "
-            "FROM dbo.DoctorProfiles d INNER JOIN dbo.Users u ON u.UserID=d.UserID "
-            "WHERE d.DoctorID=? AND u.Role='Doctor' AND u.IsActive=1 AND d.IsActive=1 AND d.VerificationStatus='VERIFIED' AND (d.IsDemo=0 OR ?=1)",
+            'SELECT d."DoctorID",d."FullName",d."Specialization",d."Qualification",d."Workplace",d."YearsOfExperience",d."Biography",d."VerificationStatus",d."VerifiedAt",d."IsDemo" '
+            'FROM dbo."DoctorProfiles" d INNER JOIN dbo."Users" u ON u."UserID"=d."UserID" '
+            'WHERE d."DoctorID"=? AND u."Role"=\'Doctor\' AND u."IsActive"=1 AND d."IsActive"=1 AND d."VerificationStatus"=\'VERIFIED\' AND (d."IsDemo"=0 OR ?=1)',
             (doctor_id, runtime_environment.DEMO_CLINICAL_ACCESS),
         )
         row = cur.fetchone()
@@ -140,8 +139,8 @@ def create_review_request(payload: CreateReviewRequest, current_user=Depends(req
         cur = conn.cursor()
         try:
             cur.execute(
-                "SELECT Status "
-                "FROM dbo.AnalysisHistory WITH (UPDLOCK,HOLDLOCK) WHERE AnalysisID=? AND UserID=?",
+                'SELECT "Status" '
+                'FROM dbo."AnalysisHistory" WHERE "AnalysisID"=? AND "UserID"=? FOR UPDATE',
                 (payload.analysis_id, user_id),
             )
             analysis = cur.fetchone()
@@ -152,9 +151,9 @@ def create_review_request(payload: CreateReviewRequest, current_user=Depends(req
 
 
             cur.execute(
-                "SELECT d.DoctorID,d.UserID,d.FullName,d.IsDemo,d.IsActive,d.VerificationStatus,u.IsActive,u.Role "
-                "FROM dbo.DoctorProfiles d WITH (UPDLOCK,HOLDLOCK) INNER JOIN dbo.Users u WITH (UPDLOCK,HOLDLOCK) ON u.UserID=d.UserID "
-                "WHERE d.DoctorID=?",
+                'SELECT d."DoctorID",d."UserID",d."FullName",d."IsDemo",d."IsActive",d."VerificationStatus",u."IsActive",u."Role" '
+                'FROM dbo."DoctorProfiles" d INNER JOIN dbo."Users" u ON u."UserID"=d."UserID" '
+                'WHERE d."DoctorID"=? FOR UPDATE OF d, u',
                 (payload.doctor_id,),
             )
             doctor = cur.fetchone()
@@ -167,16 +166,16 @@ def create_review_request(payload: CreateReviewRequest, current_user=Depends(req
             # Retire expired grants under the same locks as the replacement.
             # A duplicate open request rolls this transaction back.
             cur.execute(
-                "UPDATE dbo.AnalysisShares WITH (UPDLOCK,HOLDLOCK) "
-                "SET IsActive=0,RevokedAt=SYSUTCDATETIME(),RevokedBy=? "
-                "WHERE AnalysisID=? AND OwnerUserID=? AND DoctorID=? AND IsActive=1 "
-                "AND RevokedAt IS NULL AND ExpiresAt<=SYSUTCDATETIME()",
+                'UPDATE dbo."AnalysisShares" '
+                'SET "IsActive"=0,"RevokedAt"=(CURRENT_TIMESTAMP AT TIME ZONE \'UTC\'),"RevokedBy"=? '
+                'WHERE "AnalysisID"=? AND "OwnerUserID"=? AND "DoctorID"=? AND "IsActive"=1 '
+                'AND "RevokedAt" IS NULL AND "ExpiresAt"<=(CURRENT_TIMESTAMP AT TIME ZONE \'UTC\')',
                 (user_id, payload.analysis_id, user_id, payload.doctor_id),
             )
             cur.execute(
-                "SELECT ShareID FROM dbo.AnalysisShares WITH (UPDLOCK,HOLDLOCK) "
-                "WHERE AnalysisID=? AND OwnerUserID=? AND DoctorID=? AND IsActive=1 AND RevokedAt IS NULL "
-                "AND (ExpiresAt IS NULL OR ExpiresAt>SYSUTCDATETIME())",
+                'SELECT "ShareID" FROM dbo."AnalysisShares" '
+                'WHERE "AnalysisID"=? AND "OwnerUserID"=? AND "DoctorID"=? AND "IsActive"=1 AND "RevokedAt" IS NULL '
+                'AND ("ExpiresAt" IS NULL OR "ExpiresAt">(CURRENT_TIMESTAMP AT TIME ZONE \'UTC\')) FOR UPDATE',
                 (payload.analysis_id, user_id, payload.doctor_id),
             )
             share = cur.fetchone()
@@ -184,15 +183,15 @@ def create_review_request(payload: CreateReviewRequest, current_user=Depends(req
                 share_id = int(share[0])
             else:
                 cur.execute(
-                    "INSERT INTO dbo.AnalysisShares (AnalysisID,OwnerUserID,DoctorID,IsActive,SharedAt) "
-                    "OUTPUT INSERTED.ShareID VALUES (?, ?, ?, 1, SYSUTCDATETIME())",
+                    'INSERT INTO dbo."AnalysisShares" ("AnalysisID","OwnerUserID","DoctorID","IsActive","SharedAt") '
+                    'VALUES (?, ?, ?, 1, (CURRENT_TIMESTAMP AT TIME ZONE \'UTC\')) RETURNING "ShareID"',
                     (payload.analysis_id, user_id, payload.doctor_id),
                 )
                 share_id = int(cur.fetchone()[0])
 
             cur.execute(
-                "SELECT RequestID FROM dbo.ReviewRequests WITH (UPDLOCK,HOLDLOCK) "
-                "WHERE AnalysisID=? AND UserID=? AND DoctorID=? AND IsOpen=1",
+                'SELECT "RequestID" FROM dbo."ReviewRequests" '
+                'WHERE "AnalysisID"=? AND "UserID"=? AND "DoctorID"=? AND "IsOpen"=1 FOR UPDATE',
                 (payload.analysis_id, user_id, payload.doctor_id),
             )
             if cur.fetchone():
@@ -203,28 +202,28 @@ def create_review_request(payload: CreateReviewRequest, current_user=Depends(req
                 description = (description + ("\n" if description else "") + "Ghi chú bổ sung: " + payload.additional_note.strip())
 
             cur.execute(
-                "INSERT INTO dbo.ReviewRequests "
-                "(AnalysisID,UserID,DoctorID,ShareID,Title,Description,Status,Priority,IsOpen,CreatedAt,UpdatedAt) "
-                "OUTPUT INSERTED.RequestID VALUES (?, ?, ?, ?, ?, ?, 'PENDING', 'NORMAL', 1, SYSUTCDATETIME(), SYSUTCDATETIME())",
+                'INSERT INTO dbo."ReviewRequests" '
+                '("AnalysisID","UserID","DoctorID","ShareID","Title","Description","Status","Priority","IsOpen","CreatedAt","UpdatedAt") '
+                'VALUES (?, ?, ?, ?, ?, ?, \'PENDING\', \'NORMAL\', 1, (CURRENT_TIMESTAMP AT TIME ZONE \'UTC\'), (CURRENT_TIMESTAMP AT TIME ZONE \'UTC\')) RETURNING "RequestID"',
                 (payload.analysis_id, user_id, payload.doctor_id, share_id, payload.title.strip(), description or None),
             )
             request_id = int(cur.fetchone()[0])
 
             cur.execute(
-                "INSERT INTO dbo.Notifications (UserID,RequestID,Title,Content,NotificationType,IsRead,CreatedAt) "
-                "VALUES (?, ?, ?, ?, 'REVIEW_REQUEST',0,SYSUTCDATETIME())",
+                'INSERT INTO dbo."Notifications" ("UserID","RequestID","Title","Content","NotificationType","IsRead","CreatedAt") '
+                'VALUES (?, ?, ?, ?, \'REVIEW_REQUEST\',0,(CURRENT_TIMESTAMP AT TIME ZONE \'UTC\'))',
                 (int(doctor[1]), request_id, "Có yêu cầu xem xét kết quả AI mới", "Người dùng đã gửi một yêu cầu xem xét kết quả phân tích AI."),
             )
             cur.execute(
-                "INSERT INTO dbo.AuditLogs (UserID,Action,Module,Description,Status,CreatedAt) "
-                "VALUES (?, 'CREATE_REVIEW_REQUEST','ReviewRequest',?, 'Success', SYSUTCDATETIME())",
+                'INSERT INTO dbo."AuditLogs" ("UserID","Action","Module","Description","Status","CreatedAt") '
+                'VALUES (?, \'CREATE_REVIEW_REQUEST\',\'ReviewRequest\',?, \'Success\', (CURRENT_TIMESTAMP AT TIME ZONE \'UTC\'))',
                 (user_id, f"RequestID={request_id}; AnalysisID={payload.analysis_id}; DoctorID={payload.doctor_id}"[:500]),
             )
             conn.commit()
         except HTTPException:
             conn.rollback()
             raise
-        except pyodbc.IntegrityError:
+        except DBIntegrityError:
             conn.rollback()
             raise HTTPException(status_code=409, detail="Yêu cầu xem xét trùng lặp hoặc dữ liệu không hợp lệ.")
         except Exception:
@@ -241,12 +240,12 @@ def review_request_statistics(current_user=Depends(require_user)):
         cur = conn.cursor()
         cur.execute(
             "SELECT COUNT(*), "
-            "SUM(CASE WHEN Status='PENDING' THEN 1 ELSE 0 END), "
-            "SUM(CASE WHEN Status='IN_REVIEW' THEN 1 ELSE 0 END), "
-            "SUM(CASE WHEN Status='COMPLETED' THEN 1 ELSE 0 END), "
-            "SUM(CASE WHEN Status='REJECTED' THEN 1 ELSE 0 END), "
-            "SUM(CASE WHEN Status='CANCELLED' THEN 1 ELSE 0 END) "
-            "FROM dbo.ReviewRequests WHERE UserID=?",
+            'SUM(CASE WHEN "Status"=\'PENDING\' THEN 1 ELSE 0 END), '
+            'SUM(CASE WHEN "Status"=\'IN_REVIEW\' THEN 1 ELSE 0 END), '
+            'SUM(CASE WHEN "Status"=\'COMPLETED\' THEN 1 ELSE 0 END), '
+            'SUM(CASE WHEN "Status"=\'REJECTED\' THEN 1 ELSE 0 END), '
+            'SUM(CASE WHEN "Status"=\'CANCELLED\' THEN 1 ELSE 0 END) '
+            'FROM dbo."ReviewRequests" WHERE "UserID"=?',
             (user_id,),
         )
         row = cur.fetchone()
@@ -271,21 +270,21 @@ def list_review_requests(
     if status not in allowed:
         raise HTTPException(status_code=400, detail="Trạng thái yêu cầu không hợp lệ.")
 
-    conditions = ["r.UserID=?"]
+    conditions = ['r."UserID"=?']
     params = [int(current_user["UserID"])]
     if status != "ALL":
-        conditions.append("r.Status=?")
+        conditions.append('r."Status"=?')
         params.append(status)
     if search.strip():
         pattern = f"%{search.strip()}%"
-        conditions.append("(CAST(r.RequestID AS varchar(20)) LIKE ? OR r.Title LIKE ? OR d.FullName LIKE ?)")
+        conditions.append('(CAST(r."RequestID" AS varchar(20)) ILIKE ? OR r."Title" ILIKE ? OR d."FullName" ILIKE ?)')
         params.extend([pattern, pattern, pattern])
     if date_from.strip():
         try:
             start_dt = datetime.fromisoformat(date_from.strip())
         except ValueError:
             raise HTTPException(status_code=400, detail="Ngày bắt đầu không hợp lệ.")
-        conditions.append("r.CreatedAt>=?")
+        conditions.append('r."CreatedAt">=?')
         params.append(start_dt)
     if date_to.strip():
         raw_to = date_to.strip()
@@ -295,9 +294,9 @@ def list_review_requests(
             raise HTTPException(status_code=400, detail="Ngày kết thúc không hợp lệ.")
         if "T" not in raw_to:
             end_dt = end_dt + timedelta(days=1)
-            conditions.append("r.CreatedAt<?")
+            conditions.append('r."CreatedAt"<?')
         else:
-            conditions.append("r.CreatedAt<=?")
+            conditions.append('r."CreatedAt"<=?')
         params.append(end_dt)
 
     where_sql = " WHERE " + " AND ".join(conditions)
@@ -305,14 +304,14 @@ def list_review_requests(
     with get_connection() as conn:
         cur = conn.cursor()
         cur.execute(
-            "SELECT COUNT(*) FROM dbo.ReviewRequests r INNER JOIN dbo.DoctorProfiles d ON d.DoctorID=r.DoctorID" + where_sql,
+            'SELECT COUNT(*) FROM dbo."ReviewRequests" r INNER JOIN dbo."DoctorProfiles" d ON d."DoctorID"=r."DoctorID"' + where_sql,
             tuple(params),
         )
         total = int(cur.fetchone()[0])
         cur.execute(
-            "SELECT r.RequestID,r.AnalysisID,r.DoctorID,d.FullName,r.Title,r.Status,r.CreatedAt,r.UpdatedAt,r.CompletedAt,r.CancellationReason "
-            "FROM dbo.ReviewRequests r INNER JOIN dbo.DoctorProfiles d ON d.DoctorID=r.DoctorID" + where_sql +
-            " ORDER BY r.CreatedAt DESC,r.RequestID DESC OFFSET ? ROWS FETCH NEXT ? ROWS ONLY",
+            'SELECT r."RequestID",r."AnalysisID",r."DoctorID",d."FullName",r."Title",r."Status",r."CreatedAt",r."UpdatedAt",r."CompletedAt",r."CancellationReason" '
+            'FROM dbo."ReviewRequests" r INNER JOIN dbo."DoctorProfiles" d ON d."DoctorID"=r."DoctorID"' + where_sql +
+            ' ORDER BY r."CreatedAt" DESC,r."RequestID" DESC OFFSET ? LIMIT ?',
             tuple(params + [offset, page_size]),
         )
         rows = cur.fetchall()
@@ -334,10 +333,10 @@ def get_review_request_detail(request_id: int, current_user=Depends(require_user
     with get_connection() as conn:
         cur = conn.cursor()
         cur.execute(
-            "SELECT r.RequestID,r.AnalysisID,r.DoctorID,d.FullName,d.Specialization,d.Workplace,r.Title,r.Description,r.Status,r.Priority,r.CreatedAt,r.AcceptedAt,r.CompletedAt,r.CancellationReason,r.RejectionReason,s.ShareID,CASE WHEN s.IsActive=1 AND s.RevokedAt IS NULL "
-            "AND (s.ExpiresAt IS NULL OR s.ExpiresAt>SYSUTCDATETIME()) THEN 1 ELSE 0 END,s.RevokedAt "
-            "FROM dbo.ReviewRequests r INNER JOIN dbo.DoctorProfiles d ON d.DoctorID=r.DoctorID LEFT JOIN dbo.AnalysisShares s ON s.ShareID=r.ShareID "
-            "WHERE r.RequestID=? AND r.UserID=?",
+            'SELECT r."RequestID",r."AnalysisID",r."DoctorID",d."FullName",d."Specialization",d."Workplace",r."Title",r."Description",r."Status",r."Priority",r."CreatedAt",r."AcceptedAt",r."CompletedAt",r."CancellationReason",r."RejectionReason",s."ShareID",CASE WHEN s."IsActive"=1 AND s."RevokedAt" IS NULL '
+            'AND (s."ExpiresAt" IS NULL OR s."ExpiresAt">(CURRENT_TIMESTAMP AT TIME ZONE \'UTC\')) THEN 1 ELSE 0 END,s."RevokedAt" '
+            'FROM dbo."ReviewRequests" r INNER JOIN dbo."DoctorProfiles" d ON d."DoctorID"=r."DoctorID" LEFT JOIN dbo."AnalysisShares" s ON s."ShareID"=r."ShareID" '
+            'WHERE r."RequestID"=? AND r."UserID"=?',
             (request_id, user_id),
         )
         row = cur.fetchone()
@@ -360,8 +359,8 @@ def cancel_review_request(request_id: int, payload: CancelReviewRequest, current
         cur = conn.cursor()
         try:
             cur.execute(
-                "SELECT r.UserID,r.Status,r.ShareID,r.DoctorID,d.UserID FROM dbo.ReviewRequests r WITH (UPDLOCK,HOLDLOCK) "
-                "INNER JOIN dbo.DoctorProfiles d WITH (UPDLOCK,HOLDLOCK) ON d.DoctorID=r.DoctorID WHERE r.RequestID=?",
+                'SELECT r."UserID",r."Status",r."ShareID",r."DoctorID",d."UserID" FROM dbo."ReviewRequests" r '
+                'INNER JOIN dbo."DoctorProfiles" d ON d."DoctorID"=r."DoctorID" WHERE r."RequestID"=? FOR UPDATE OF r, d',
                 (request_id,),
             )
             row = cur.fetchone()
@@ -373,28 +372,28 @@ def cancel_review_request(request_id: int, payload: CancelReviewRequest, current
                 raise HTTPException(status_code=409, detail="Yêu cầu hiện không cho phép hủy.")
 
             cur.execute(
-                "UPDATE dbo.ReviewRequests SET Status='CANCELLED',IsOpen=0,CancellationReason=?,UpdatedAt=SYSUTCDATETIME() "
-                "WHERE RequestID=? AND UserID=? AND Status IN ('PENDING','IN_REVIEW')",
+                'UPDATE dbo."ReviewRequests" SET "Status"=\'CANCELLED\',"IsOpen"=0,"CancellationReason"=?,"UpdatedAt"=(CURRENT_TIMESTAMP AT TIME ZONE \'UTC\') '
+                'WHERE "RequestID"=? AND "UserID"=? AND "Status" IN (\'PENDING\',\'IN_REVIEW\')',
                 (payload.reason.strip(), request_id, user_id),
             )
             if cur.rowcount != 1:
                 raise HTTPException(status_code=409, detail="Trạng thái yêu cầu đã thay đổi.")
 
             cur.execute(
-                "UPDATE dbo.AnalysisShares SET IsActive=0,RevokedAt=SYSUTCDATETIME(),RevokedBy=? "
-                "WHERE ShareID=? AND OwnerUserID=? AND IsActive=1",
+                'UPDATE dbo."AnalysisShares" SET "IsActive"=0,"RevokedAt"=(CURRENT_TIMESTAMP AT TIME ZONE \'UTC\'),"RevokedBy"=? '
+                'WHERE "ShareID"=? AND "OwnerUserID"=? AND "IsActive"=1',
                 (user_id, int(row[2]), user_id),
             )
 
             cur.execute(
-                "INSERT INTO dbo.Notifications (UserID,RequestID,Title,Content,NotificationType,IsRead,CreatedAt) "
-                "VALUES (?, ?, ?, ?, 'REVIEW_CANCELLED',0,SYSUTCDATETIME())",
+                'INSERT INTO dbo."Notifications" ("UserID","RequestID","Title","Content","NotificationType","IsRead","CreatedAt") '
+                'VALUES (?, ?, ?, ?, \'REVIEW_CANCELLED\',0,(CURRENT_TIMESTAMP AT TIME ZONE \'UTC\'))',
                 (int(row[4]), request_id, "Yêu cầu xem xét đã được hủy", "Người dùng đã hủy yêu cầu xem xét kết quả AI."),
             )
             notify_user(cur, user_id, CANCELLATION_CONFIRMED, request_id=request_id)
             cur.execute(
-                "INSERT INTO dbo.AuditLogs (UserID,Action,Module,Description,Status,CreatedAt) "
-                "VALUES (?, 'CANCEL_REVIEW_REQUEST','ReviewRequest',?, 'Success', SYSUTCDATETIME())",
+                'INSERT INTO dbo."AuditLogs" ("UserID","Action","Module","Description","Status","CreatedAt") '
+                'VALUES (?, \'CANCEL_REVIEW_REQUEST\',\'ReviewRequest\',?, \'Success\', (CURRENT_TIMESTAMP AT TIME ZONE \'UTC\'))',
                 (user_id, f"RequestID={request_id}; share revoked"[:500]),
             )
             conn.commit()

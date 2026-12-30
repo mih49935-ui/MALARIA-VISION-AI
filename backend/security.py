@@ -4,13 +4,12 @@ from datetime import datetime, timedelta, timezone
 import uuid
 
 import jwt
-import pyodbc
 from pwdlib import PasswordHash
 from fastapi import HTTPException, Depends, status
 from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
 from jwt.exceptions import InvalidTokenError
 
-from db import HOSTED, get_connection, get_doctor_profile_by_user_id, row_to_dict
+from db import DBError, HOSTED, get_connection, get_doctor_profile_by_user_id, row_to_dict
 import runtime_environment
 
 SECRET_KEY = os.getenv("JWT_SECRET_KEY")
@@ -55,8 +54,8 @@ def invalid_session():
 
 def lock_session_user(cursor, user_id: int):
     row = cursor.execute(
-        "SELECT UserID, FullName, Email, PasswordHash, Role, IsActive "
-        "FROM dbo.Users WITH (UPDLOCK,HOLDLOCK) WHERE UserID=?",
+        'SELECT "UserID", "FullName", "Email", "PasswordHash", "Role", "IsActive" '
+        'FROM dbo."Users" WHERE "UserID"=? FOR UPDATE',
         user_id,
     ).fetchone()
     return row_to_dict(cursor, row)
@@ -73,7 +72,7 @@ def issue_access_token(cursor, user_id: int):
         SECRET_KEY, algorithm=ALGORITHM,
     )
     cursor.execute(
-        "INSERT dbo.AuthSessions(TokenID,UserID,IssuedAt,ExpiresAt) VALUES (?,?,?,?)",
+        'INSERT INTO dbo."AuthSessions"("TokenID","UserID","IssuedAt","ExpiresAt") VALUES (CAST(? AS uuid),?,?,?)',
         token_id, user_id, issued.replace(tzinfo=None), expires.replace(tzinfo=None),
     )
     return token
@@ -89,7 +88,7 @@ def create_access_token(user_id: str):
                 raise invalid_session()
             token = issue_access_token(cursor, user["UserID"])
             connection.commit()
-    except (pyodbc.Error, RuntimeError):
+    except (DBError, RuntimeError):
         raise session_unavailable() from None
     return token
 
@@ -119,11 +118,11 @@ def get_user_by_session(user_id: int, token_id: str, issued: int, expires: int):
     with get_connection() as connection:
         cursor = connection.cursor()
         row = cursor.execute(
-            "SELECT u.UserID,u.FullName,u.Email,u.PasswordHash,u.Role,u.IsActive,u.CreatedAt,"
-            "COALESCE(u.UpdatedAt,u.CreatedAt) AS UpdatedAt,u.LastLoginAt,s.TokenID AS SessionTokenID "
-            "FROM dbo.AuthSessions s JOIN dbo.Users u ON u.UserID=s.UserID "
-            "WHERE s.TokenID=? AND s.UserID=? AND s.IssuedAt=? AND s.ExpiresAt=? "
-            "AND s.RevokedAt IS NULL AND s.ExpiresAt>SYSUTCDATETIME() AND u.IsActive=1",
+            'SELECT u."UserID",u."FullName",u."Email",u."PasswordHash",u."Role",u."IsActive",u."CreatedAt",'
+            'COALESCE(u."UpdatedAt",u."CreatedAt") AS "UpdatedAt",u."LastLoginAt",CAST(s."TokenID" AS text) AS "SessionTokenID" '
+            'FROM dbo."AuthSessions" s JOIN dbo."Users" u ON u."UserID"=s."UserID" '
+            'WHERE s."TokenID"=CAST(? AS uuid) AND s."UserID"=? AND s."IssuedAt"=? AND s."ExpiresAt"=? '
+            'AND s."RevokedAt" IS NULL AND s."ExpiresAt">(CURRENT_TIMESTAMP AT TIME ZONE \'UTC\') AND u."IsActive"=1',
             token_id, user_id, datetime.fromtimestamp(issued, timezone.utc).replace(tzinfo=None),
             datetime.fromtimestamp(expires, timezone.utc).replace(tzinfo=None),
         ).fetchone()
@@ -138,7 +137,7 @@ def get_current_user(credentials: HTTPAuthorizationCredentials | None = Depends(
         user = get_user_by_session(int(claims["sub"]), claims["jti"], claims["iat"], claims["exp"])
     except (InvalidTokenError, ValueError, TypeError, OverflowError):
         raise invalid_session() from None
-    except (pyodbc.Error, RuntimeError):
+    except (DBError, RuntimeError):
         raise session_unavailable() from None
     if not user:
         raise invalid_session()
@@ -147,17 +146,17 @@ def get_current_user(credentials: HTTPAuthorizationCredentials | None = Depends(
 
 def revoke_session(cursor, user_id: int, token_id: str):
     cursor.execute(
-        "UPDATE dbo.AuthSessions SET RevokedAt=SYSUTCDATETIME() "
-        "WHERE TokenID=? AND UserID=? AND RevokedAt IS NULL",
-        token_id, user_id,
+        'UPDATE dbo."AuthSessions" SET "RevokedAt"=(CURRENT_TIMESTAMP AT TIME ZONE \'UTC\') '
+        'WHERE "TokenID"=CAST(? AS uuid) AND "UserID"=? AND "RevokedAt" IS NULL',
+        str(token_id), user_id,
     )
     return cursor.rowcount == 1
 
 
 def revoke_user_sessions(cursor, user_id: int):
     cursor.execute(
-        "UPDATE dbo.AuthSessions SET RevokedAt=SYSUTCDATETIME() "
-        "WHERE UserID=? AND RevokedAt IS NULL AND ExpiresAt>SYSUTCDATETIME()",
+        'UPDATE dbo."AuthSessions" SET "RevokedAt"=(CURRENT_TIMESTAMP AT TIME ZONE \'UTC\') '
+        'WHERE "UserID"=? AND "RevokedAt" IS NULL AND "ExpiresAt">(CURRENT_TIMESTAMP AT TIME ZONE \'UTC\')',
         user_id,
     )
 

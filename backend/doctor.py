@@ -6,10 +6,11 @@ from notification_service import DOCTOR_REGISTERED, DOCTOR_RESUBMITTED, broadcas
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, ConfigDict, field_validator
-import pyodbc
 import runtime_environment
 
 from db import (
+    DBError,
+    DBIntegrityError,
     get_connection,
     get_doctor_profile_by_user_id,
     get_doctor_overview_counts,
@@ -202,26 +203,26 @@ def doctor_verification_status(
 
 REVIEW_STATUSES = {"PENDING", "IN_REVIEW", "REJECTED", "COMPLETED", "CANCELLED"}
 REVIEW_SHARE_ACTIVE = """
-    s.IsActive = 1 AND s.RevokedAt IS NULL
-    AND (s.ExpiresAt IS NULL OR s.ExpiresAt > SYSUTCDATETIME())
+    s."IsActive" = 1 AND s."RevokedAt" IS NULL
+    AND (s."ExpiresAt" IS NULL OR s."ExpiresAt" > (CURRENT_TIMESTAMP AT TIME ZONE 'UTC'))
 """
 REVIEW_FROM = f"""
-    FROM dbo.ReviewRequests r
-    LEFT JOIN dbo.AnalysisShares s
-        ON s.ShareID = r.ShareID AND s.DoctorID = r.DoctorID
-        AND s.OwnerUserID = r.UserID AND s.AnalysisID = r.AnalysisID
+    FROM dbo."ReviewRequests" r
+    LEFT JOIN dbo."AnalysisShares" s
+        ON s."ShareID" = r."ShareID" AND s."DoctorID" = r."DoctorID"
+        AND s."OwnerUserID" = r."UserID" AND s."AnalysisID" = r."AnalysisID"
         AND {REVIEW_SHARE_ACTIVE}
 """
 REVIEW_COLUMNS = """
-    r.RequestID AS request_id,
-    CASE WHEN s.ShareID IS NOT NULL THEN r.AnalysisID END AS analysis_id,
-    CASE WHEN s.ShareID IS NOT NULL THEN r.UserID END AS user_id,
-    s.ShareID AS share_id,
-    CASE WHEN s.ShareID IS NOT NULL THEN r.Title END AS title,
-    CASE WHEN s.ShareID IS NOT NULL THEN r.Description END AS description,
-    r.Status AS status, r.Priority AS priority, r.IsOpen AS is_open,
-    r.CreatedAt AS created_at, r.AcceptedAt AS accepted_at,
-    r.CompletedAt AS completed_at, r.UpdatedAt AS updated_at
+    r."RequestID" AS request_id,
+    CASE WHEN s."ShareID" IS NOT NULL THEN r."AnalysisID" END AS analysis_id,
+    CASE WHEN s."ShareID" IS NOT NULL THEN r."UserID" END AS user_id,
+    s."ShareID" AS share_id,
+    CASE WHEN s."ShareID" IS NOT NULL THEN r."Title" END AS title,
+    CASE WHEN s."ShareID" IS NOT NULL THEN r."Description" END AS description,
+    r."Status" AS status, r."Priority" AS priority, r."IsOpen" AS is_open,
+    r."CreatedAt" AS created_at, r."AcceptedAt" AS accepted_at,
+    r."CompletedAt" AS completed_at, r."UpdatedAt" AS updated_at
 """
 
 
@@ -242,15 +243,15 @@ def doctor_review_requests(
         raise HTTPException(status_code=400, detail="Tr?ng th?i y?u c?u kh?ng h?p l?.")
 
     doctor_id = int(current_user["doctor_profile"]["DoctorID"])
-    where = ["r.DoctorID = ?"]
+    where = ['r."DoctorID" = ?']
     params = [doctor_id]
     if status != "ALL":
-        where.append("r.Status = ?")
+        where.append('r."Status" = ?')
         params.append(status)
     if query := q.strip():
         where.append(
-            "(CHARINDEX(?, CONVERT(nvarchar(20), r.RequestID)) > 0 "
-            "OR (s.ShareID IS NOT NULL AND CHARINDEX(?, r.Title) > 0))"
+            '(STRPOS(LOWER(CAST(r."RequestID" AS varchar(20))), LOWER(?)) > 0 '
+            'OR (s."ShareID" IS NOT NULL AND STRPOS(LOWER(r."Title"), LOWER(?)) > 0))'
         )
         params.extend((query, query))
 
@@ -258,13 +259,13 @@ def doctor_review_requests(
     with get_connection() as connection:
         cursor = connection.cursor()
         total = cursor.execute(
-            f"SELECT COUNT_BIG(*) {REVIEW_FROM} WHERE {conditions}", params
+            f"SELECT COUNT(*) {REVIEW_FROM} WHERE {conditions}", params
         ).fetchval()
         cursor.execute(
             f"""
             SELECT {REVIEW_COLUMNS} {REVIEW_FROM} WHERE {conditions}
-            ORDER BY r.CreatedAt DESC, r.RequestID DESC
-            OFFSET ? ROWS FETCH NEXT ? ROWS ONLY
+            ORDER BY r."CreatedAt" DESC, r."RequestID" DESC
+            OFFSET ? LIMIT ?
             """,
             [*params, (page - 1) * page_size, page_size],
         )
@@ -284,7 +285,7 @@ def doctor_review_statistics(current_user=Depends(require_verified_doctor)):
     doctor_id = int(current_user["doctor_profile"]["DoctorID"])
     with get_connection() as connection:
         rows = connection.cursor().execute(
-            "SELECT Status, COUNT_BIG(*) FROM dbo.ReviewRequests WHERE DoctorID=? GROUP BY Status",
+            'SELECT "Status", COUNT(*) FROM dbo."ReviewRequests" WHERE "DoctorID"=? GROUP BY "Status"',
             (doctor_id,),
         ).fetchall()
     counts = {status.lower(): 0 for status in sorted(REVIEW_STATUSES)}
@@ -293,13 +294,14 @@ def doctor_review_statistics(current_user=Depends(require_verified_doctor)):
 
 
 REVIEW_MEDIA_JOIN = """
-    LEFT JOIN dbo.AnalysisHistory h ON h.AnalysisID=s.AnalysisID AND h.UserID=s.OwnerUserID
-    OUTER APPLY (
-        SELECT TOP (1) g.OverlayPath
-        FROM dbo.GradCAMResults g
-        WHERE g.AnalysisID=h.AnalysisID AND g.ModelID=h.ModelID AND g.TargetClass=h.Prediction
-        ORDER BY g.CreatedAt DESC, g.GradCAMID DESC
-    ) g
+    LEFT JOIN dbo."AnalysisHistory" h ON h."AnalysisID"=s."AnalysisID" AND h."UserID"=s."OwnerUserID"
+    LEFT JOIN LATERAL (
+        SELECT g."OverlayPath"
+        FROM dbo."GradCAMResults" g
+        WHERE g."AnalysisID"=h."AnalysisID" AND g."ModelID"=h."ModelID" AND g."TargetClass"=h."Prediction"
+        ORDER BY g."CreatedAt" DESC, g."GradCAMID" DESC
+        LIMIT 1
+    ) g ON TRUE
 """
 
 
@@ -315,16 +317,16 @@ def doctor_review_detail(
         cursor.execute(
             f"""
             SELECT {REVIEW_COLUMNS},
-                CASE WHEN s.ShareID IS NOT NULL THEN r.RejectionReason END AS rejection_reason,
-                h.Prediction AS prediction, h.Confidence AS confidence,
-                h.ParasitizedProbability AS parasitized_probability,
-                h.UninfectedProbability AS uninfected_probability,
-                h.ModelName AS model_name, h.AnalyzedAt AS analyzed_at,
-                s.ExpiresAt AS share_expires_at, h.ImagePath AS image_path,
-                g.OverlayPath AS overlay_path
+                CASE WHEN s."ShareID" IS NOT NULL THEN r."RejectionReason" END AS rejection_reason,
+                h."Prediction" AS prediction, h."Confidence" AS confidence,
+                h."ParasitizedProbability" AS parasitized_probability,
+                h."UninfectedProbability" AS uninfected_probability,
+                h."ModelName" AS model_name, h."AnalyzedAt" AS analyzed_at,
+                s."ExpiresAt" AS share_expires_at, h."ImagePath" AS image_path,
+                g."OverlayPath" AS overlay_path
             {REVIEW_FROM}
             {REVIEW_MEDIA_JOIN}
-            WHERE r.RequestID=? AND r.DoctorID=?
+            WHERE r."RequestID"=? AND r."DoctorID"=?
             """,
             (request_id, doctor_id),
         )
@@ -374,10 +376,10 @@ def doctor_review_image(
     with get_connection() as connection:
         row = connection.cursor().execute(
             f"""
-            SELECT h.ImagePath, g.OverlayPath
+            SELECT h."ImagePath", g."OverlayPath"
             {REVIEW_FROM}
             {REVIEW_MEDIA_JOIN}
-            WHERE r.RequestID=? AND r.DoctorID=?
+            WHERE r."RequestID"=? AND r."DoctorID"=?
             """,
             (request_id, doctor_id),
         ).fetchone()
@@ -430,8 +432,8 @@ def _decide_doctor_review(request_id, current_user, rejection_reason=None):
             # Serialize decisions and cancellation on the same request row.
             request = cursor.execute(
                 """
-                SELECT UserID, Status FROM dbo.ReviewRequests WITH (UPDLOCK, HOLDLOCK)
-                WHERE RequestID=? AND DoctorID=?
+                SELECT "UserID", "Status" FROM dbo."ReviewRequests"
+                WHERE "RequestID"=? AND "DoctorID"=? FOR UPDATE
                 """,
                 (request_id, doctor_id),
             ).fetchone()
@@ -442,14 +444,14 @@ def _decide_doctor_review(request_id, current_user, rejection_reason=None):
 
             cursor.execute(
                 f"""
-                UPDATE r SET Status=?, IsOpen=?, RejectionReason=?,
-                    AcceptedAt=CASE WHEN ?=1 THEN SYSUTCDATETIME() ELSE AcceptedAt END,
-                    UpdatedAt=SYSUTCDATETIME()
-                FROM dbo.ReviewRequests r
-                INNER JOIN dbo.AnalysisShares s WITH (UPDLOCK, HOLDLOCK)
-                    ON s.ShareID=r.ShareID AND s.DoctorID=r.DoctorID
-                    AND s.OwnerUserID=r.UserID AND s.AnalysisID=r.AnalysisID
-                WHERE r.RequestID=? AND r.DoctorID=? AND r.Status='PENDING'
+                UPDATE dbo."ReviewRequests" AS r
+                SET "Status"=?, "IsOpen"=?, "RejectionReason"=?,
+                    "AcceptedAt"=CASE WHEN ?=1 THEN (CURRENT_TIMESTAMP AT TIME ZONE 'UTC') ELSE r."AcceptedAt" END,
+                    "UpdatedAt"=(CURRENT_TIMESTAMP AT TIME ZONE 'UTC')
+                FROM dbo."AnalysisShares" AS s
+                WHERE s."ShareID"=r."ShareID" AND s."DoctorID"=r."DoctorID"
+                    AND s."OwnerUserID"=r."UserID" AND s."AnalysisID"=r."AnalysisID"
+                    AND r."RequestID"=? AND r."DoctorID"=? AND r."Status"='PENDING'
                     AND {REVIEW_SHARE_ACTIVE}
                 """,
                 (next_status, accepting, rejection_reason, accepting, request_id, doctor_id),
@@ -459,8 +461,8 @@ def _decide_doctor_review(request_id, current_user, rejection_reason=None):
 
             cursor.execute(
                 """
-                INSERT INTO dbo.Notifications (UserID,RequestID,Title,Content,NotificationType,IsRead,CreatedAt)
-                VALUES (?,?,?,?,?,0,SYSUTCDATETIME())
+                INSERT INTO dbo."Notifications" ("UserID","RequestID","Title","Content","NotificationType","IsRead","CreatedAt")
+                VALUES (?,?,?,?,?,0,(CURRENT_TIMESTAMP AT TIME ZONE 'UTC'))
                 """,
                 (request.UserID, request_id, title,
                  "Xem chi tiết trong danh sách yêu cầu xem xét." if accepting else "Mở yêu cầu để xem lý do từ chối.",
@@ -468,8 +470,8 @@ def _decide_doctor_review(request_id, current_user, rejection_reason=None):
             )
             cursor.execute(
                 """
-                INSERT INTO dbo.AuditLogs (UserID,Action,Module,Description,Status,CreatedAt)
-                VALUES (?,?,'ReviewRequest',?,'Success',SYSUTCDATETIME())
+                INSERT INTO dbo."AuditLogs" ("UserID","Action","Module","Description","Status","CreatedAt")
+                VALUES (?,?,'ReviewRequest',?,'Success',(CURRENT_TIMESTAMP AT TIME ZONE 'UTC'))
                 """,
                 (int(current_user["UserID"]), action, f"RequestID={request_id}; Status={next_status}"),
             )
@@ -477,9 +479,9 @@ def _decide_doctor_review(request_id, current_user, rejection_reason=None):
         except HTTPException:
             connection.rollback()
             raise
-        except pyodbc.Error as exc:
+        except DBError as exc:
             connection.rollback()
-            if exc.args and exc.args[0] == "40001":
+            if getattr(exc, "sqlstate", None) == "40001":
                 raise HTTPException(status_code=409, detail="Y?u c?u ?ang ???c c?p nh?t. Vui l?ng t?i l?i.") from None
             raise HTTPException(status_code=500, detail="Kh?ng th? c?p nh?t y?u c?u xem x?t.") from None
 
@@ -506,38 +508,39 @@ def doctor_shared_analyses(
         cursor.execute(
             """
             SELECT
-                s.ShareID,
-                s.AnalysisID,
-                s.OwnerUserID,
-                s.SharedAt,
-                s.ExpiresAt,
-                h.Prediction,
-                h.Confidence,
-                h.ModelName,
-                h.AnalyzedAt,
-                review.RequestID
-            FROM dbo.AnalysisShares s
+                s."ShareID",
+                s."AnalysisID",
+                s."OwnerUserID",
+                s."SharedAt",
+                s."ExpiresAt",
+                h."Prediction",
+                h."Confidence",
+                h."ModelName",
+                h."AnalyzedAt",
+                review."RequestID"
+            FROM dbo."AnalysisShares" s
 
-            INNER JOIN dbo.AnalysisHistory h
-                ON h.AnalysisID = s.AnalysisID AND h.UserID = s.OwnerUserID
+            INNER JOIN dbo."AnalysisHistory" h
+                ON h."AnalysisID" = s."AnalysisID" AND h."UserID" = s."OwnerUserID"
 
-            OUTER APPLY (
-                SELECT TOP (1) r.RequestID FROM dbo.ReviewRequests r
-                WHERE r.ShareID = s.ShareID AND r.AnalysisID = s.AnalysisID
-                    AND r.DoctorID = s.DoctorID AND r.UserID = s.OwnerUserID
-                    AND r.Status IN ('IN_REVIEW', 'COMPLETED')
-                ORDER BY r.RequestID DESC
-            ) review
+            LEFT JOIN LATERAL (
+                SELECT r."RequestID" FROM dbo."ReviewRequests" r
+                WHERE r."ShareID" = s."ShareID" AND r."AnalysisID" = s."AnalysisID"
+                    AND r."DoctorID" = s."DoctorID" AND r."UserID" = s."OwnerUserID"
+                    AND r."Status" IN ('IN_REVIEW', 'COMPLETED')
+                ORDER BY r."RequestID" DESC
+                LIMIT 1
+            ) review ON TRUE
 
-            WHERE s.DoctorID = ?
-                AND s.IsActive = 1
-                AND s.RevokedAt IS NULL
+            WHERE s."DoctorID" = ?
+                AND s."IsActive" = 1
+                AND s."RevokedAt" IS NULL
                 AND (
-                    s.ExpiresAt IS NULL
-                    OR s.ExpiresAt > SYSUTCDATETIME()
+                    s."ExpiresAt" IS NULL
+                    OR s."ExpiresAt" > (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')
                 )
 
-            ORDER BY s.SharedAt DESC
+            ORDER BY s."SharedAt" DESC
             """,
             (doctor_id,),
         )
@@ -682,12 +685,12 @@ def create_doctor_profile(
             # Kiem tra tai khoan da co ho so hay chua
             cursor.execute(
                 """
-                SELECT DoctorID
+                SELECT "DoctorID"
 
-                FROM dbo.DoctorProfiles
-                    WITH (UPDLOCK, HOLDLOCK)
+                FROM dbo."DoctorProfiles"
 
-                WHERE UserID = ?
+                WHERE "UserID" = ?
+                FOR UPDATE
                 """,
                 (user_id,),
             )
@@ -704,19 +707,19 @@ def create_doctor_profile(
             # Tao ho so moi voi trang thai cho xac minh
             cursor.execute(
                 """
-                INSERT INTO dbo.DoctorProfiles (
-                    UserID,
-                    FullName,
-                    Specialization,
-                    Qualification,
-                    Workplace,
-                    YearsOfExperience,
-                    Biography,
-                    VerificationStatus,
-                    IsDemo,
-                    IsActive,
-                    CreatedAt,
-                    UpdatedAt
+                INSERT INTO dbo."DoctorProfiles" (
+                    "UserID",
+                    "FullName",
+                    "Specialization",
+                    "Qualification",
+                    "Workplace",
+                    "YearsOfExperience",
+                    "Biography",
+                    "VerificationStatus",
+                    "IsDemo",
+                    "IsActive",
+                    "CreatedAt",
+                    "UpdatedAt"
                 )
 
                 VALUES (
@@ -724,8 +727,8 @@ def create_doctor_profile(
                     'PENDING',
                     ?,
                     1,
-                    SYSUTCDATETIME(),
-                    SYSUTCDATETIME()
+                    (CURRENT_TIMESTAMP AT TIME ZONE 'UTC'),
+                    (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')
                 )
                 """,
                 (
@@ -744,7 +747,7 @@ def create_doctor_profile(
             insert_audit_log(cursor, user_id, "CREATE_DOCTOR_PROFILE", "DoctorManagement", "Tạo hồ sơ chờ xét duyệt.")
             connection.commit()
 
-    except pyodbc.IntegrityError:
+    except DBIntegrityError:
 
         raise HTTPException(
             status_code=409,
@@ -783,13 +786,13 @@ def update_doctor_profile(
         cursor.execute(
             """
             SELECT
-                VerificationStatus,
-                IsActive
+                "VerificationStatus",
+                "IsActive"
 
-            FROM dbo.DoctorProfiles
-                WITH (UPDLOCK, HOLDLOCK)
+            FROM dbo."DoctorProfiles"
 
-            WHERE UserID = ?
+            WHERE "UserID" = ?
+            FOR UPDATE
             """,
             (user_id,),
         )
@@ -833,24 +836,24 @@ def update_doctor_profile(
         # Cap nhat thong tin va yeu cau xac minh lai
         cursor.execute(
             """
-            UPDATE dbo.DoctorProfiles
+            UPDATE dbo."DoctorProfiles"
 
             SET
-                FullName = ?,
-                Specialization = ?,
-                Qualification = ?,
-                Workplace = ?,
-                YearsOfExperience = ?,
-                Biography = ?,
+                "FullName" = ?,
+                "Specialization" = ?,
+                "Qualification" = ?,
+                "Workplace" = ?,
+                "YearsOfExperience" = ?,
+                "Biography" = ?,
 
-                VerificationStatus = 'PENDING',
-                VerifiedBy = NULL,
-                VerifiedAt = NULL,
-                VerificationNote = NULL,
+                "VerificationStatus" = 'PENDING',
+                "VerifiedBy" = NULL,
+                "VerifiedAt" = NULL,
+                "VerificationNote" = NULL,
 
-                UpdatedAt = SYSUTCDATETIME()
+                "UpdatedAt" = (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')
 
-            WHERE UserID = ?
+            WHERE "UserID" = ?
             """,
             (
                 payload.full_name,

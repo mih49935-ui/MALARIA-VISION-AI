@@ -10,7 +10,7 @@ def insert_audit_log(cursor, user_id, action, module, description=None, status="
     if any(token in lower for token in sensitive):
         safe_description = "Sự kiện hệ thống đã được ghi nhận; dữ liệu nhạy cảm đã được loại bỏ."
     cursor.execute(
-        "INSERT INTO dbo.AuditLogs (UserID,Action,Module,Description,Status,CreatedAt) VALUES (?,?,?,?,?,SYSUTCDATETIME())",
+        'INSERT INTO dbo."AuditLogs" ("UserID","Action","Module","Description","Status","CreatedAt") VALUES (?,?,?,?,?,(CURRENT_TIMESTAMP AT TIME ZONE \'UTC\'))',
         (int(user_id) if user_id is not None else None, str(action)[:100], str(module)[:100], safe_description, str(status)[:20]),
     )
 

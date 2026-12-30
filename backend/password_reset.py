@@ -9,10 +9,9 @@ from email.message import EmailMessage
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, EmailStr, Field
-import pyodbc
 
 from audit_service import insert_audit_log
-from db import get_connection, get_user_by_email
+from db import DBError, get_connection, get_user_by_email
 from notification_service import PASSWORD_CHANGED, notify_user
 from rate_limits import RollingLimit, rate_exceeded, request_source
 from security import SECRET_KEY, hash_password, revoke_user_sessions
@@ -164,18 +163,19 @@ def request_reset(data: EmailRequest, request: Request, otp_sender=Depends(get_o
             with get_connection() as conn:
                 cur = conn.cursor()
                 locked = cur.execute(
-                    "SELECT UserID FROM dbo.Users WITH (UPDLOCK, HOLDLOCK) WHERE UserID=? AND IsActive=1",
+                    'SELECT "UserID" FROM dbo."Users" WHERE "UserID"=? AND "IsActive"=1 FOR UPDATE',
                     user["UserID"],
                 ).fetchone()
                 if locked:
                     cur.execute(
-                        "UPDATE dbo.PasswordResetTokens SET UsedAt=SYSUTCDATETIME() "
-                        "WHERE UserID=? AND UsedAt IS NULL",
+                        'UPDATE dbo."PasswordResetTokens" SET "UsedAt"=(CURRENT_TIMESTAMP AT TIME ZONE \'UTC\') '
+                        'WHERE "UserID"=? AND "UsedAt" IS NULL',
                         user["UserID"],
                     )
                     reset_id = cur.execute(
-                        "INSERT dbo.PasswordResetTokens(UserID, OtpHash, ExpiresAt) "
-                        "OUTPUT INSERTED.ResetID VALUES(?, ?, DATEADD(minute, ?, SYSUTCDATETIME()))",
+                        'INSERT INTO dbo."PasswordResetTokens"("UserID", "OtpHash", "ExpiresAt") '
+                        'VALUES(?, ?, (CURRENT_TIMESTAMP AT TIME ZONE \'UTC\') + (? * INTERVAL \'1 minute\')) '
+                        'RETURNING "ResetID"',
                         user["UserID"],
                         digest(otp),
                         OTP_TTL_MINUTES,
@@ -187,8 +187,8 @@ def request_reset(data: EmailRequest, request: Request, otp_sender=Depends(get_o
                 except HTTPException:
                     with get_connection() as conn:
                         conn.cursor().execute(
-                            "UPDATE dbo.PasswordResetTokens SET UsedAt=SYSUTCDATETIME() "
-                            "WHERE ResetID=? AND UsedAt IS NULL",
+                            'UPDATE dbo."PasswordResetTokens" SET "UsedAt"=(CURRENT_TIMESTAMP AT TIME ZONE \'UTC\') '
+                            'WHERE "ResetID"=? AND "UsedAt" IS NULL',
                             reset_id,
                         )
                         conn.commit()
@@ -196,8 +196,8 @@ def request_reset(data: EmailRequest, request: Request, otp_sender=Depends(get_o
                 except Exception:
                     with get_connection() as conn:
                         conn.cursor().execute(
-                            "UPDATE dbo.PasswordResetTokens SET UsedAt=SYSUTCDATETIME() "
-                            "WHERE ResetID=? AND UsedAt IS NULL",
+                            'UPDATE dbo."PasswordResetTokens" SET "UsedAt"=(CURRENT_TIMESTAMP AT TIME ZONE \'UTC\') '
+                            'WHERE "ResetID"=? AND "UsedAt" IS NULL',
                             reset_id,
                         )
                         conn.commit()
@@ -207,7 +207,7 @@ def request_reset(data: EmailRequest, request: Request, otp_sender=Depends(get_o
                     ) from None
     except HTTPException:
         raise
-    except (pyodbc.Error, RuntimeError):
+    except (DBError, RuntimeError):
         raise HTTPException(
             status_code=503,
             detail="Chưa thể xử lý yêu cầu. Vui lòng thử lại sau.",
@@ -230,20 +230,20 @@ def verify(data: VerifyRequest, request: Request):
         with get_connection() as conn:
             cur = conn.cursor()
             row = cur.execute(
-                "SELECT TOP 1 r.ResetID, r.UserID, r.OtpHash, r.ExpiresAt, r.Attempts, "
-                "SYSUTCDATETIME() AS UtcNow "
-                "FROM dbo.PasswordResetTokens r WITH (UPDLOCK, ROWLOCK) "
-                "JOIN dbo.Users u ON u.UserID = r.UserID "
-                "WHERE LOWER(u.Email) = LOWER(?) AND u.IsActive = 1 AND r.UsedAt IS NULL "
-                "ORDER BY r.ResetID DESC",
+                'SELECT r."ResetID", r."UserID", r."OtpHash", r."ExpiresAt", r."Attempts", '
+                '(CURRENT_TIMESTAMP AT TIME ZONE \'UTC\') AS "UtcNow" '
+                'FROM dbo."PasswordResetTokens" r '
+                'JOIN dbo."Users" u ON u."UserID" = r."UserID" '
+                'WHERE LOWER(u."Email") = LOWER(?) AND u."IsActive" = 1 AND r."UsedAt" IS NULL '
+                'ORDER BY r."ResetID" DESC LIMIT 1 FOR UPDATE OF r',
                 email,
             ).fetchone()
 
             if not row or row.Attempts >= OTP_MAX_ATTEMPTS or row.ExpiresAt <= row.UtcNow:
                 if row:
                     cur.execute(
-                        "UPDATE dbo.PasswordResetTokens SET UsedAt=SYSUTCDATETIME() "
-                        "WHERE ResetID=? AND UsedAt IS NULL",
+                        'UPDATE dbo."PasswordResetTokens" SET "UsedAt"=(CURRENT_TIMESTAMP AT TIME ZONE \'UTC\') '
+                        'WHERE "ResetID"=? AND "UsedAt" IS NULL',
                         row.ResetID,
                     )
                 conn.commit()
@@ -251,10 +251,10 @@ def verify(data: VerifyRequest, request: Request):
 
             if not hmac.compare_digest(row.OtpHash, digest(data.otp)):
                 cur.execute(
-                    "UPDATE dbo.PasswordResetTokens "
-                    "SET Attempts = Attempts + 1, "
-                    "UsedAt = CASE WHEN Attempts + 1 >= ? THEN SYSUTCDATETIME() ELSE UsedAt END "
-                    "WHERE ResetID=? AND UsedAt IS NULL",
+                    'UPDATE dbo."PasswordResetTokens" '
+                    'SET "Attempts" = "Attempts" + 1, '
+                    '"UsedAt" = CASE WHEN "Attempts" + 1 >= ? THEN (CURRENT_TIMESTAMP AT TIME ZONE \'UTC\') ELSE "UsedAt" END '
+                    'WHERE "ResetID"=? AND "UsedAt" IS NULL',
                     OTP_MAX_ATTEMPTS,
                     row.ResetID,
                 )
@@ -263,10 +263,10 @@ def verify(data: VerifyRequest, request: Request):
 
             token = secrets.token_urlsafe(48)
             cur.execute(
-                "UPDATE dbo.PasswordResetTokens "
-                "SET UsedAt=SYSUTCDATETIME(), ResetTokenHash=?, "
-                "ResetTokenExpiresAt=DATEADD(minute, ?, SYSUTCDATETIME()) "
-                "WHERE ResetID=? AND UsedAt IS NULL",
+                'UPDATE dbo."PasswordResetTokens" '
+                'SET "UsedAt"=(CURRENT_TIMESTAMP AT TIME ZONE \'UTC\'), "ResetTokenHash"=?, '
+                '"ResetTokenExpiresAt"=(CURRENT_TIMESTAMP AT TIME ZONE \'UTC\') + (? * INTERVAL \'1 minute\') '
+                'WHERE "ResetID"=? AND "UsedAt" IS NULL',
                 digest(token),
                 RESET_TOKEN_TTL_MINUTES,
                 row.ResetID,
@@ -278,7 +278,7 @@ def verify(data: VerifyRequest, request: Request):
             return {"reset_token": token, "expires_in": RESET_TOKEN_TTL_SECONDS}
     except HTTPException:
         raise
-    except (pyodbc.Error, RuntimeError):
+    except (DBError, RuntimeError):
         raise HTTPException(
             status_code=503,
             detail="Chưa thể xác thực mã. Vui lòng thử lại.",
@@ -298,14 +298,15 @@ def reset(data: ResetRequest, request: Request):
         with get_connection() as conn:
             cur = conn.cursor()
             row = cur.execute(
-                "SELECT TOP 1 r.ResetID, r.UserID "
-                "FROM dbo.PasswordResetTokens r WITH (UPDLOCK, ROWLOCK) "
-                "JOIN dbo.Users u ON u.UserID = r.UserID "
-                "WHERE r.ResetTokenHash = ? "
-                "AND r.UsedAt IS NOT NULL "
-                "AND r.ResetTokenHash IS NOT NULL "
-                "AND r.ResetTokenExpiresAt > SYSUTCDATETIME() "
-                "AND u.IsActive = 1",
+                'SELECT r."ResetID", r."UserID" '
+                'FROM dbo."PasswordResetTokens" r '
+                'JOIN dbo."Users" u ON u."UserID" = r."UserID" '
+                'WHERE r."ResetTokenHash" = ? '
+                'AND r."UsedAt" IS NOT NULL '
+                'AND r."ResetTokenHash" IS NOT NULL '
+                'AND r."ResetTokenExpiresAt" > (CURRENT_TIMESTAMP AT TIME ZONE \'UTC\') '
+                'AND u."IsActive" = 1 '
+                'LIMIT 1 FOR UPDATE OF r',
                 digest(data.reset_token),
             ).fetchone()
             if not row:
@@ -315,8 +316,8 @@ def reset(data: ResetRequest, request: Request):
                 )
 
             cur.execute(
-                "UPDATE dbo.Users SET PasswordHash=?, UpdatedAt=SYSUTCDATETIME() "
-                "WHERE UserID=? AND IsActive=1",
+                'UPDATE dbo."Users" SET "PasswordHash"=?, "UpdatedAt"=(CURRENT_TIMESTAMP AT TIME ZONE \'UTC\') '
+                'WHERE "UserID"=? AND "IsActive"=1',
                 hash_password(data.new_password),
                 row.UserID,
             )
@@ -328,9 +329,9 @@ def reset(data: ResetRequest, request: Request):
                 )
 
             cur.execute(
-                "UPDATE dbo.PasswordResetTokens "
-                "SET ResetTokenHash=NULL, ResetTokenExpiresAt=NULL "
-                "WHERE ResetID=? AND ResetTokenHash IS NOT NULL",
+                'UPDATE dbo."PasswordResetTokens" '
+                'SET "ResetTokenHash"=NULL, "ResetTokenExpiresAt"=NULL '
+                'WHERE "ResetID"=? AND "ResetTokenHash" IS NOT NULL',
                 row.ResetID,
             )
             if cur.rowcount != 1:
@@ -341,10 +342,10 @@ def reset(data: ResetRequest, request: Request):
                 )
 
             cur.execute(
-                "UPDATE dbo.PasswordResetTokens "
-                "SET UsedAt=COALESCE(UsedAt, SYSUTCDATETIME()), "
-                "ResetTokenHash=NULL, ResetTokenExpiresAt=NULL "
-                "WHERE UserID=? AND (UsedAt IS NULL OR ResetTokenHash IS NOT NULL)",
+                'UPDATE dbo."PasswordResetTokens" '
+                'SET "UsedAt"=COALESCE("UsedAt", (CURRENT_TIMESTAMP AT TIME ZONE \'UTC\')), '
+                '"ResetTokenHash"=NULL, "ResetTokenExpiresAt"=NULL '
+                'WHERE "UserID"=? AND ("UsedAt" IS NULL OR "ResetTokenHash" IS NOT NULL)',
                 row.UserID,
             )
 
@@ -360,7 +361,7 @@ def reset(data: ResetRequest, request: Request):
             conn.commit()
     except HTTPException:
         raise
-    except (pyodbc.Error, RuntimeError):
+    except (DBError, RuntimeError):
         raise HTTPException(
             status_code=503,
             detail="Chưa thể đặt lại mật khẩu. Vui lòng thử lại.",

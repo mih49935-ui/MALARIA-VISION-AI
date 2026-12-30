@@ -66,27 +66,27 @@ def serialize_doctor(row):
 
 DOCTOR_SELECT = """
     SELECT
-        d.DoctorID,
-        d.UserID,
-        d.FullName,
-        u.Email,
-        d.Specialization,
-        d.Qualification,
-        d.Workplace,
-        d.YearsOfExperience,
-        d.Biography,
-        d.VerificationStatus,
-        d.VerifiedBy,
-        d.VerifiedAt,
-        d.VerificationNote,
-        d.IsDemo,
-        d.IsActive,
-        d.CreatedAt,
-        d.UpdatedAt,
-        u.IsActive
-    FROM dbo.DoctorProfiles d
-    INNER JOIN dbo.Users u
-        ON u.UserID = d.UserID
+        d."DoctorID",
+        d."UserID",
+        d."FullName",
+        u."Email",
+        d."Specialization",
+        d."Qualification",
+        d."Workplace",
+        d."YearsOfExperience",
+        d."Biography",
+        d."VerificationStatus",
+        d."VerifiedBy",
+        d."VerifiedAt",
+        d."VerificationNote",
+        d."IsDemo",
+        d."IsActive",
+        d."CreatedAt",
+        d."UpdatedAt",
+        u."IsActive"
+    FROM dbo."DoctorProfiles" d
+    INNER JOIN dbo."Users" u
+        ON u."UserID" = d."UserID"
 """
 
 
@@ -118,7 +118,7 @@ def get_doctors(
             detail="Trạng thái xác minh không hợp lệ."
         )
 
-    conditions = ["u.Role = 'Doctor'"]
+    conditions = ['u."Role" = \'Doctor\'']
     params = []
 
     if search.strip():
@@ -126,17 +126,17 @@ def get_doctors(
 
         conditions.append("""
             (
-                d.FullName LIKE ?
-                OR u.Email LIKE ?
-                OR d.Specialization LIKE ?
-                OR d.Workplace LIKE ?
+                d."FullName" ILIKE ?
+                OR u."Email" ILIKE ?
+                OR d."Specialization" ILIKE ?
+                OR d."Workplace" ILIKE ?
             )
         """)
 
         params.extend([keyword] * 4)
 
     if status != "ALL":
-        conditions.append("d.VerificationStatus = ?")
+        conditions.append('d."VerificationStatus" = ?')
         params.append(status)
 
     where_sql = " WHERE " + " AND ".join(conditions)
@@ -148,9 +148,9 @@ def get_doctors(
         cursor.execute(
             """
             SELECT COUNT(*)
-            FROM dbo.DoctorProfiles d
-            INNER JOIN dbo.Users u
-                ON u.UserID = d.UserID
+            FROM dbo."DoctorProfiles" d
+            INNER JOIN dbo."Users" u
+                ON u."UserID" = d."UserID"
             """ + where_sql,
             tuple(params),
         )
@@ -163,13 +163,12 @@ def get_doctors(
             + """
                 ORDER BY
                     CASE
-                        WHEN d.VerificationStatus = 'PENDING'
+                        WHEN d."VerificationStatus" = 'PENDING'
                         THEN 0 ELSE 1
                     END,
-                    d.CreatedAt DESC,
-                    d.DoctorID DESC
-                OFFSET ? ROWS
-                FETCH NEXT ? ROWS ONLY
+                    d."CreatedAt" DESC,
+                    d."DoctorID" DESC
+                OFFSET ? LIMIT ?
             """,
             tuple(params + [offset, page_size]),
         )
@@ -204,18 +203,18 @@ def doctor_statistics(
         cursor.execute("""
             SELECT
                 COUNT(*),
-                SUM(CASE WHEN d.VerificationStatus =
+                SUM(CASE WHEN d."VerificationStatus" =
                     'PENDING' THEN 1 ELSE 0 END),
-                SUM(CASE WHEN d.VerificationStatus =
+                SUM(CASE WHEN d."VerificationStatus" =
                     'VERIFIED' THEN 1 ELSE 0 END),
-                SUM(CASE WHEN d.VerificationStatus =
+                SUM(CASE WHEN d."VerificationStatus" =
                     'REJECTED' THEN 1 ELSE 0 END),
-                SUM(CASE WHEN d.VerificationStatus =
+                SUM(CASE WHEN d."VerificationStatus" =
                     'REVOKED' THEN 1 ELSE 0 END)
-            FROM dbo.DoctorProfiles d
-            INNER JOIN dbo.Users u
-                ON u.UserID = d.UserID
-            WHERE u.Role = 'Doctor'
+            FROM dbo."DoctorProfiles" d
+            INNER JOIN dbo."Users" u
+                ON u."UserID" = d."UserID"
+            WHERE u."Role" = 'Doctor'
         """)
 
         row = cursor.fetchone()
@@ -243,8 +242,8 @@ def get_doctor_detail(
 
         cursor.execute(
             DOCTOR_SELECT + """
-                WHERE d.DoctorID = ?
-                AND u.Role = 'Doctor'
+                WHERE d."DoctorID" = ?
+                AND u."Role" = 'Doctor'
             """,
             (doctor_id,),
         )
@@ -322,24 +321,23 @@ def process_doctor_decision(
 
         try:
             actor = cursor.execute(
-                "SELECT Role, IsActive FROM dbo.Users WITH (UPDLOCK,HOLDLOCK) WHERE UserID=?", admin_id
+                'SELECT "Role", "IsActive" FROM dbo."Users" WHERE "UserID"=? FOR UPDATE', admin_id
             ).fetchone()
             if not actor or actor[0] != "Admin" or not actor[1]:
                 raise HTTPException(403, "Không có quyền xét duyệt.")
             cursor.execute("""
                 SELECT
-                    d.UserID,
-                    d.VerificationStatus,
-                    d.IsActive,
-                    u.IsActive,
-                    u.Role,
-                    d.IsDemo
-                FROM dbo.DoctorProfiles d
-                    WITH (UPDLOCK, HOLDLOCK)
-                INNER JOIN dbo.Users u
-                    WITH (UPDLOCK, HOLDLOCK)
-                    ON u.UserID = d.UserID
-                WHERE d.DoctorID = ?
+                    d."UserID",
+                    d."VerificationStatus",
+                    d."IsActive",
+                    u."IsActive",
+                    u."Role",
+                    d."IsDemo"
+                FROM dbo."DoctorProfiles" d
+                INNER JOIN dbo."Users" u
+                    ON u."UserID" = d."UserID"
+                WHERE d."DoctorID" = ?
+                FOR UPDATE OF d, u
             """, (doctor_id,))
 
             row = cursor.fetchone()
@@ -388,7 +386,7 @@ def process_doctor_decision(
                 if not is_demo:
                     if not credentials_checked or not note:
                         raise HTTPException(400, "Cần xác nhận đối chiếu danh tính, bằng cấp và ghi lý do.")
-                    reviewed = cursor.execute(DOCTOR_SELECT + " WHERE d.DoctorID=?", doctor_id).fetchone()
+                    reviewed = cursor.execute(DOCTOR_SELECT + ' WHERE d."DoctorID"=?', doctor_id).fetchone()
                     if revision != profile_revision(reviewed):
                         raise HTTPException(409, "Hồ sơ đã thay đổi. Hãy mở lại chi tiết để kiểm tra.")
                     if reviewed[7] is None or not all(str(reviewed[i] or "").strip() for i in (2, 4, 5, 6, 8)):
@@ -402,14 +400,14 @@ def process_doctor_decision(
                     )
 
                 cursor.execute("""
-                    UPDATE dbo.DoctorProfiles
+                    UPDATE dbo."DoctorProfiles"
                     SET
-                        VerificationStatus = 'VERIFIED',
-                        VerifiedBy = ?,
-                        VerifiedAt = SYSUTCDATETIME(),
-                        VerificationNote = ?,
-                        UpdatedAt = SYSUTCDATETIME()
-                    WHERE DoctorID = ?
+                        "VerificationStatus" = 'VERIFIED',
+                        "VerifiedBy" = ?,
+                        "VerifiedAt" = (CURRENT_TIMESTAMP AT TIME ZONE 'UTC'),
+                        "VerificationNote" = ?,
+                        "UpdatedAt" = (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')
+                    WHERE "DoctorID" = ?
                 """, (
                     admin_id,
                     verification_note or None,
@@ -418,14 +416,14 @@ def process_doctor_decision(
 
             else:
                 cursor.execute("""
-                    UPDATE dbo.DoctorProfiles
+                    UPDATE dbo."DoctorProfiles"
                     SET
-                        VerificationStatus = ?,
-                        VerifiedBy = NULL,
-                        VerifiedAt = NULL,
-                        VerificationNote = ?,
-                        UpdatedAt = SYSUTCDATETIME()
-                    WHERE DoctorID = ?
+                        "VerificationStatus" = ?,
+                        "VerifiedBy" = NULL,
+                        "VerifiedAt" = NULL,
+                        "VerificationNote" = ?,
+                        "UpdatedAt" = (CURRENT_TIMESTAMP AT TIME ZONE 'UTC')
+                    WHERE "DoctorID" = ?
                 """, (
                     decision,
                     note,
@@ -445,18 +443,18 @@ def process_doctor_decision(
                 content += " Xem ghi chú trong hồ sơ của bạn."
 
             cursor.execute("""
-                INSERT INTO dbo.Notifications
+                INSERT INTO dbo."Notifications"
                 (
-                    UserID,
-                    RequestID,
-                    Title,
-                    Content,
-                    NotificationType,
-                    IsRead,
-                    CreatedAt
+                    "UserID",
+                    "RequestID",
+                    "Title",
+                    "Content",
+                    "NotificationType",
+                    "IsRead",
+                    "CreatedAt"
                 )
                 VALUES
-                (?, NULL, ?, ?, ?, 0, SYSUTCDATETIME())
+                (?, NULL, ?, ?, ?, 0, (CURRENT_TIMESTAMP AT TIME ZONE 'UTC'))
             """, (
                 user_id,
                 title,
@@ -473,17 +471,17 @@ def process_doctor_decision(
             )
 
             cursor.execute("""
-                INSERT INTO dbo.AuditLogs
+                INSERT INTO dbo."AuditLogs"
                 (
-                    UserID,
-                    Action,
-                    Module,
-                    Description,
-                    Status,
-                    CreatedAt
+                    "UserID",
+                    "Action",
+                    "Module",
+                    "Description",
+                    "Status",
+                    "CreatedAt"
                 )
                 VALUES
-                (?, ?, ?, ?, 'Success', SYSUTCDATETIME())
+                (?, ?, ?, ?, 'Success', (CURRENT_TIMESTAMP AT TIME ZONE 'UTC'))
             """, (
                 admin_id,
                 config["action"],

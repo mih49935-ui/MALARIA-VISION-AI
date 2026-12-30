@@ -1,13 +1,14 @@
-"""Seed synthetic sample accounts and sample clinical-workflow records into MalariaAI_Package.
+"""Seed synthetic sample accounts and sample clinical-workflow records into PostgreSQL.
 
 Safety guarantees:
-- Refuses to run on MalariaAI_DB or MalariaAI_DB_DEMO.
+- Refuses to run on protected local databases (MalariaAI_DB, MalariaAI_DB_DEMO, master, etc.).
 - Never stores or hardcodes any plaintext password in source code or repository files.
 - Uses synthetic names and a Pillow-drawn illustration (no real patient or medical data).
 """
 import argparse
 from datetime import datetime, timezone
 from getpass import getpass
+import os
 from pathlib import Path
 import secrets
 import sys
@@ -22,16 +23,26 @@ sys.path.insert(0, str(BACKEND_DIR))
 import db  # noqa: E402
 
 
-PROTECTED_DBS = {"malariaai_db", "malariaai_db_demo", "master", "model", "tempdb", "msdb"}
+PROTECTED_DBS = {"malariaai_db", "malariaai_db_demo", "master", "model", "tempdb", "msdb", "postgres"}
 
 
-def resolve_passwords(generate: bool) -> dict[str, str]:
+def resolve_passwords(generate: bool, from_env: bool) -> dict[str, str]:
     roles = ("Admin", "User", "Doctor")
+    if from_env:
+        env_map = {
+            "Admin": os.getenv("SAMPLE_ADMIN_PASSWORD", ""),
+            "User": os.getenv("SAMPLE_USER_PASSWORD", ""),
+            "Doctor": os.getenv("SAMPLE_DOCTOR_PASSWORD", ""),
+        }
+        for role, val in env_map.items():
+            if len(val.strip()) < 8:
+                raise SystemExit(f"SAMPLE_{role.upper()}_PASSWORD must be at least 8 non-space characters.")
+        return env_map
     if generate:
         return {role: f"{role[:2]}!{secrets.token_urlsafe(10)}A1" for role in roles}
     passwords = {}
     for role in roles:
-        val = getpass(f"Enter local password for sample {role} account (min 8 chars): ")
+        val = getpass(f"Enter password for sample {role} account (min 8 chars): ")
         if len(val.strip()) < 8:
             raise SystemExit(f"Password for {role} must be at least 8 non-space characters.")
         passwords[role] = val
@@ -54,21 +65,23 @@ def create_synthetic_cell_image(target_path: Path) -> None:
     image.save(target_path, format="PNG")
 
 
-def seed(generate_passwords: bool) -> int:
+def seed(generate_passwords: bool, allow_render_db: bool = False, env_passwords: bool = False) -> int:
     with db.get_connection() as conn:
         cur = conn.cursor()
-        db_name = str(cur.execute("SELECT DB_NAME()").fetchval() or "")
-        if db_name.casefold() in PROTECTED_DBS or not db_name.startswith("MalariaAI_Package"):
+        db_name = str(cur.execute("SELECT current_database()").fetchval() or "")
+        if db_name.casefold() in PROTECTED_DBS or (
+            not allow_render_db and not db_name.startswith("MalariaAI_Package")
+        ):
             raise RuntimeError(
-                f"Refusing to seed database '{db_name}'. Only MalariaAI_Package* is allowed."
+                f"Refusing to seed database '{db_name}'. Pass --allow-render-db only for an isolated Render/cloud sample DB."
             )
 
-        existing = cur.execute("SELECT COUNT(*) FROM dbo.Users").fetchval()
+        existing = cur.execute('SELECT COUNT(*) FROM dbo."Users"').fetchval()
         if existing > 0:
             print(f"Database '{db_name}' already contains {existing} user(s); skipping duplicate seed.")
             return 0
 
-        passwords = resolve_passwords(generate_passwords)
+        passwords = resolve_passwords(generate_passwords, env_passwords)
         hasher = PasswordHash.recommended()
         now = datetime.now(timezone.utc).replace(tzinfo=None)
 
@@ -80,8 +93,8 @@ def seed(generate_passwords: bool) -> int:
         user_ids: dict[str, int] = {}
         for role, full_name, email in accounts:
             uid = cur.execute(
-                "INSERT dbo.Users(FullName, Email, Phone, PasswordHash, Role, IsActive) "
-                "OUTPUT INSERTED.UserID VALUES (?, ?, ?, ?, ?, 1)",
+                'INSERT INTO dbo."Users"("FullName", "Email", "Phone", "PasswordHash", "Role", "IsActive") '
+                'VALUES (?, ?, ?, ?, ?, 1) RETURNING "UserID"',
                 full_name,
                 email,
                 "0900000000",
@@ -92,10 +105,10 @@ def seed(generate_passwords: bool) -> int:
 
         doctor_id = int(
             cur.execute(
-                "INSERT dbo.DoctorProfiles("
-                "UserID, FullName, Specialization, Qualification, Workplace, YearsOfExperience, "
-                "Biography, VerificationStatus, VerifiedBy, VerifiedAt, VerificationNote, IsDemo, IsActive"
-                ") OUTPUT INSERTED.DoctorID VALUES (?, ?, ?, ?, ?, ?, ?, 'VERIFIED', ?, ?, ?, 0, 1)",
+                'INSERT INTO dbo."DoctorProfiles"('
+                '"UserID", "FullName", "Specialization", "Qualification", "Workplace", "YearsOfExperience", '
+                '"Biography", "VerificationStatus", "VerifiedBy", "VerifiedAt", "VerificationNote", "IsDemo", "IsActive"'
+                ') VALUES (?, ?, ?, ?, ?, ?, ?, \'VERIFIED\', ?, ?, ?, 0, 1) RETURNING "DoctorID"',
                 user_ids["Doctor"],
                 "BS. Bác sĩ Mẫu",
                 "Huyết học - Ký sinh trùng",
@@ -110,9 +123,9 @@ def seed(generate_passwords: bool) -> int:
         )
 
         model_id = cur.execute(
-            "INSERT dbo.AIModels(ModelName, Version, ModelPath, Accuracy, PrecisionScore, RecallScore, F1Score) "
-            "OUTPUT INSERTED.ModelID VALUES ('MobileNetV2', '1.0', 'ai_training/models/malaria_mobilenetv2.keras', "
-            "0.927207, 0.953854, 0.895177, 0.923585)"
+            'INSERT INTO dbo."AIModels"("ModelName", "Version", "ModelPath", "Accuracy", "PrecisionScore", "RecallScore", "F1Score") '
+            'VALUES (\'MobileNetV2\', \'1.0\', \'ai_training/models/malaria_mobilenetv2.keras\', '
+            '0.927207, 0.953854, 0.895177, 0.923585) RETURNING "ModelID"'
         ).fetchval()
 
         sample_img = BACKEND_DIR / "uploads" / "analysis" / "SAMPLE-ILLUSTRATION.png"
@@ -120,10 +133,10 @@ def seed(generate_passwords: bool) -> int:
 
         a1 = int(
             cur.execute(
-                "INSERT dbo.AnalysisHistory("
-                "UserID, ModelID, ImageName, ImagePath, Prediction, Confidence, AnalyzedAt, "
-                "AccountName, AccountEmail, ParasitizedProbability, UninfectedProbability, ModelName, Status"
-                ") OUTPUT INSERTED.AnalysisID VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'MobileNetV2', 'success')",
+                'INSERT INTO dbo."AnalysisHistory"('
+                '"UserID", "ModelID", "ImageName", "ImagePath", "Prediction", "Confidence", "AnalyzedAt", '
+                '"AccountName", "AccountEmail", "ParasitizedProbability", "UninfectedProbability", "ModelName", "Status"'
+                ') VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, \'MobileNetV2\', \'success\') RETURNING "AnalysisID"',
                 user_ids["User"],
                 model_id,
                 "SAMPLE-CELL-1.png",
@@ -137,30 +150,28 @@ def seed(generate_passwords: bool) -> int:
                 0.0588,
             ).fetchval()
         )
-        a2 = int(
-            cur.execute(
-                "INSERT dbo.AnalysisHistory("
-                "UserID, ModelID, ImageName, ImagePath, Prediction, Confidence, AnalyzedAt, "
-                "AccountName, AccountEmail, ParasitizedProbability, UninfectedProbability, ModelName, Status"
-                ") OUTPUT INSERTED.AnalysisID VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'MobileNetV2', 'success')",
-                user_ids["User"],
-                model_id,
-                "SAMPLE-CELL-2.png",
-                str(sample_img),
-                "Uninfected",
-                0.9625,
-                now,
-                "Người dùng Mẫu",
-                "user.sample@example.com",
-                0.0375,
-                0.9625,
-            ).fetchval()
+        cur.execute(
+            'INSERT INTO dbo."AnalysisHistory"('
+            '"UserID", "ModelID", "ImageName", "ImagePath", "Prediction", "Confidence", "AnalyzedAt", '
+            '"AccountName", "AccountEmail", "ParasitizedProbability", "UninfectedProbability", "ModelName", "Status"'
+            ') VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, \'MobileNetV2\', \'success\') RETURNING "AnalysisID"',
+            user_ids["User"],
+            model_id,
+            "SAMPLE-CELL-2.png",
+            str(sample_img),
+            "Uninfected",
+            0.9625,
+            now,
+            "Người dùng Mẫu",
+            "user.sample@example.com",
+            0.0375,
+            0.9625,
         )
 
         share_id = int(
             cur.execute(
-                "INSERT dbo.AnalysisShares(AnalysisID, OwnerUserID, DoctorID, IsActive, SharedAt) "
-                "OUTPUT INSERTED.ShareID VALUES (?, ?, ?, 1, ?)",
+                'INSERT INTO dbo."AnalysisShares"("AnalysisID", "OwnerUserID", "DoctorID", "IsActive", "SharedAt") '
+                'VALUES (?, ?, ?, 1, ?) RETURNING "ShareID"',
                 a1,
                 user_ids["User"],
                 doctor_id,
@@ -169,9 +180,9 @@ def seed(generate_passwords: bool) -> int:
         )
         req_id = int(
             cur.execute(
-                "INSERT dbo.ReviewRequests("
-                "AnalysisID, UserID, DoctorID, ShareID, Title, Description, Status, IsOpen, AcceptedAt, CompletedAt"
-                ") OUTPUT INSERTED.RequestID VALUES (?, ?, ?, ?, ?, ?, 'COMPLETED', 0, ?, ?)",
+                'INSERT INTO dbo."ReviewRequests"('
+                '"AnalysisID", "UserID", "DoctorID", "ShareID", "Title", "Description", "Status", "IsOpen", "AcceptedAt", "CompletedAt"'
+                ') VALUES (?, ?, ?, ?, ?, ?, \'COMPLETED\', 0, ?, ?) RETURNING "RequestID"',
                 a1,
                 user_ids["User"],
                 doctor_id,
@@ -183,9 +194,9 @@ def seed(generate_passwords: bool) -> int:
             ).fetchval()
         )
         cur.execute(
-            "INSERT dbo.ReviewResponses("
-            "RequestID, DoctorID, ReviewResult, Comments, Recommendation, ResponseStatus, ImageQuality, AIAssessment, UpdatedAt, SentAt"
-            ") VALUES (?, ?, 'AGREE_WITH_AI', ?, ?, 'SENT', ?, ?, ?, ?)",
+            'INSERT INTO dbo."ReviewResponses"('
+            '"RequestID", "DoctorID", "ReviewResult", "Comments", "Recommendation", "ResponseStatus", "ImageQuality", "AIAssessment", "UpdatedAt", "SentAt"'
+            ') VALUES (?, ?, \'AGREE_WITH_AI\', ?, ?, \'SENT\', ?, ?, ?, ?)',
             req_id,
             doctor_id,
             "Nhận xét mẫu tổng hợp: ghi nhận vùng nghi ngờ trên ảnh minh họa.",
@@ -196,7 +207,7 @@ def seed(generate_passwords: bool) -> int:
             now,
         )
         cur.execute(
-            "INSERT dbo.Notifications(UserID, RequestID, Title, Content, NotificationType) VALUES (?, ?, ?, ?, ?)",
+            'INSERT INTO dbo."Notifications"("UserID", "RequestID", "Title", "Content", "NotificationType") VALUES (?, ?, ?, ?, ?)',
             user_ids["User"],
             req_id,
             "Đã có nhận xét chuyên môn mẫu",
@@ -204,7 +215,7 @@ def seed(generate_passwords: bool) -> int:
             "REVIEW_COMPLETED",
         )
         cur.execute(
-            "INSERT dbo.AuditLogs(UserID, Action, Module, Description, Status) VALUES (?, ?, ?, ?, 'Success')",
+            'INSERT INTO dbo."AuditLogs"("UserID", "Action", "Module", "Description", "Status") VALUES (?, ?, ?, ?, \'Success\')',
             user_ids["Admin"],
             "SAMPLE_SEED",
             "Setup",
@@ -213,18 +224,17 @@ def seed(generate_passwords: bool) -> int:
         conn.commit()
 
         print(f"Seeded synthetic sample data into '{db_name}' successfully.")
-        print("Local sample accounts created (save these credentials locally; not stored in Git):")
-        for role, _, email in accounts:
-            print(f"  {role:6s} | {email:25s} | password={passwords[role]}")
+        if not env_passwords:
+            print("Sample accounts created (save these credentials locally; not stored in Git):")
+            for role, _, email in accounts:
+                print(f"  {role:6s} | {email:25s} | password={passwords[role]}")
     return 0
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Seed synthetic sample data into MalariaAI_Package.")
-    parser.add_argument(
-        "--generate-passwords",
-        action="store_true",
-        help="Generate random local passwords and print them once to your terminal.",
-    )
+    parser = argparse.ArgumentParser(description="Seed synthetic sample data into Render/isolated PostgreSQL.")
+    parser.add_argument("--generate-passwords", action="store_true")
+    parser.add_argument("--allow-render-db", action="store_true")
+    parser.add_argument("--env-passwords", action="store_true")
     args = parser.parse_args()
-    raise SystemExit(seed(args.generate_passwords))
+    raise SystemExit(seed(args.generate_passwords, args.allow_render_db, args.env_passwords))

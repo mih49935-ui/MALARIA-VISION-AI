@@ -20,55 +20,55 @@ NotificationType = Literal[
     "REVIEW_COMPLETED", "REVIEW_CANCELLED", "NEW_MESSAGE", "SHARE_REVOKED", "DOCTOR_VERIFIED",
 ]
 ADMIN_TOPICS = {(notice.kind, notice.title): notice for notice in ADMIN_NOTICES}
-EXACT_TITLE = "n.Title COLLATE Latin1_General_100_BIN2"
-EXACT_TYPE = "n.NotificationType COLLATE Latin1_General_100_BIN2"
+EXACT_TITLE = 'n."Title"'
+EXACT_TYPE = 'n."NotificationType"'
 
 
 def inbox(role, user_id):
-    scope = "n.UserID=?"
+    scope = 'n."UserID"=?'
     params = [user_id]
     if role == "admin":
         # An account that changed roles can still have its former role's notices.
         topics = " OR ".join(f"({EXACT_TYPE}=? AND {EXACT_TITLE}=?)" for _ in ADMIN_TOPICS)
-        scope += f" AND n.RequestID IS NULL AND ({topics})"
+        scope += f' AND n."RequestID" IS NULL AND ({topics})'
         params.extend(value for topic in ADMIN_TOPICS for value in topic)
     else:
-        participant = "r.UserID" if role == "user" else "d.UserID"
+        participant = 'r."UserID"' if role == "user" else 'd."UserID"'
         scope += (
-            " AND (n.RequestID IS NULL OR EXISTS (SELECT 1 FROM dbo.ReviewRequests r "
-            "JOIN dbo.DoctorProfiles d ON d.DoctorID=r.DoctorID "
-            f"WHERE r.RequestID=n.RequestID AND {participant}=n.UserID))"
+            ' AND (n."RequestID" IS NULL OR EXISTS (SELECT 1 FROM dbo."ReviewRequests" r '
+            'JOIN dbo."DoctorProfiles" d ON d."DoctorID"=r."DoctorID" '
+            f'WHERE r."RequestID"=n."RequestID" AND {participant}=n."UserID"))'
         )
     return scope, params
 
 
 def select_rows(role, clause, order=""):
-    owner = "r.UserID=n.UserID" if role == "user" else "d.UserID=n.UserID"
+    owner = 'r."UserID"=n."UserID"' if role == "user" else 'd."UserID"=n."UserID"'
     if role == "admin":
-        context = "NULL AS linked_request, CAST(0 AS bit) AS can_open_conversation"
+        context = "NULL AS linked_request, CAST(0 AS smallint) AS can_open_conversation"
         joins = ""
     else:
         joins = """
-            LEFT JOIN dbo.ReviewRequests r ON r.RequestID=n.RequestID
-            LEFT JOIN dbo.DoctorProfiles d ON d.DoctorID=r.DoctorID
-            LEFT JOIN dbo.Users dr_account ON dr_account.UserID=d.UserID
-            LEFT JOIN dbo.Users owner_account ON owner_account.UserID=r.UserID
-            LEFT JOIN dbo.AnalysisShares s ON s.ShareID=r.ShareID AND s.OwnerUserID=r.UserID
-                AND s.DoctorID=r.DoctorID AND s.AnalysisID=r.AnalysisID
+            LEFT JOIN dbo."ReviewRequests" r ON r."RequestID"=n."RequestID"
+            LEFT JOIN dbo."DoctorProfiles" d ON d."DoctorID"=r."DoctorID"
+            LEFT JOIN dbo."Users" dr_account ON dr_account."UserID"=d."UserID"
+            LEFT JOIN dbo."Users" owner_account ON owner_account."UserID"=r."UserID"
+            LEFT JOIN dbo."AnalysisShares" s ON s."ShareID"=r."ShareID" AND s."OwnerUserID"=r."UserID"
+                AND s."DoctorID"=r."DoctorID" AND s."AnalysisID"=r."AnalysisID"
         """
         context = f"""
-            CASE WHEN {owner} THEN r.RequestID END AS linked_request,
-            CASE WHEN {owner} AND r.Status IN ('IN_REVIEW','COMPLETED') AND r.AcceptedAt IS NOT NULL
-                AND s.IsActive=1 AND s.RevokedAt IS NULL
-                AND (s.ExpiresAt IS NULL OR s.ExpiresAt>SYSUTCDATETIME())
-                AND d.VerificationStatus='VERIFIED' AND d.IsActive=1 AND dr_account.IsActive=1
-                AND dr_account.Role='Doctor' AND (d.IsDemo=0 OR {int(runtime_environment.DEMO_CLINICAL_ACCESS)}=1)
-                AND owner_account.IsActive=1 AND owner_account.Role='User'
+            CASE WHEN {owner} THEN r."RequestID" END AS linked_request,
+            CASE WHEN {owner} AND r."Status" IN ('IN_REVIEW','COMPLETED') AND r."AcceptedAt" IS NOT NULL
+                AND s."IsActive"=1 AND s."RevokedAt" IS NULL
+                AND (s."ExpiresAt" IS NULL OR s."ExpiresAt">(CURRENT_TIMESTAMP AT TIME ZONE 'UTC'))
+                AND d."VerificationStatus"='VERIFIED' AND d."IsActive"=1 AND dr_account."IsActive"=1
+                AND dr_account."Role"='Doctor' AND (d."IsDemo"=0 OR {int(runtime_environment.DEMO_CLINICAL_ACCESS)}=1)
+                AND owner_account."IsActive"=1 AND owner_account."Role"='User'
                 THEN 1 ELSE 0 END AS can_open_conversation
         """
     return (
-        "SELECT n.NotificationID,n.Title,n.Content,n.NotificationType,n.IsRead,n.ReadAt,n.CreatedAt,"
-        f"{context} FROM dbo.Notifications n {joins} WHERE {clause} {order}"
+        'SELECT n."NotificationID",n."Title",n."Content",n."NotificationType",n."IsRead",n."ReadAt",n."CreatedAt",'
+        f'{context} FROM dbo."Notifications" n {joins} WHERE {clause} {order}'
     )
 
 
@@ -129,13 +129,13 @@ def notification_router(role, authorization):
     ):
         where, params = inbox(role, current["UserID"])
         if notification_type is not None:
-            where += " AND n.NotificationType=?"
+            where += ' AND n."NotificationType"=?'
             params.append(notification_type)
         if is_read is not None:
-            where += " AND n.IsRead=?"
+            where += ' AND n."IsRead"=?'
             params.append(is_read)
         if q.strip():
-            term = q.strip().replace("~", "~~").replace("%", "~%").replace("_", "~_").replace("[", "~[")
+            term = q.strip().replace("~", "~~").replace("%", "~%").replace("_", "~_")
             if role == "admin":
                 # Search the same safe text the Admin sees, not arbitrary stored content.
                 matches = [topic for topic, template in ADMIN_TOPICS.items()
@@ -146,13 +146,13 @@ def notification_router(role, authorization):
                 else:
                     where += " AND 1=0"
             else:
-                where += " AND (n.Title LIKE ? ESCAPE '~' OR n.Content LIKE ? ESCAPE '~')"
+                where += ' AND (n."Title" ILIKE ? ESCAPE \'~\' OR n."Content" ILIKE ? ESCAPE \'~\')'
                 params.extend((f"%{term}%", f"%{term}%"))
         with get_connection() as conn:
             cursor = conn.cursor()
-            total = cursor.execute(f"SELECT COUNT(*) FROM dbo.Notifications n WHERE {where}", *params).fetchval()
+            total = cursor.execute(f'SELECT COUNT(*) FROM dbo."Notifications" n WHERE {where}', *params).fetchval()
             rows = cursor.execute(select_rows(role, where,
-                "ORDER BY n.CreatedAt DESC,n.NotificationID DESC OFFSET ? ROWS FETCH NEXT ? ROWS ONLY"),
+                'ORDER BY n."CreatedAt" DESC,n."NotificationID" DESC OFFSET ? LIMIT ?'),
                 *params, (page - 1) * page_size, page_size).fetchall()
         result = {"items": [serialize(row, role) for row in rows], "total": total,
                   "page": page, "page_size": page_size, "total_pages": max(1, (total + page_size - 1) // page_size)}
@@ -165,7 +165,7 @@ def notification_router(role, authorization):
         where, params = inbox(role, current["UserID"])
         with get_connection() as conn:
             count = conn.cursor().execute(
-                f"SELECT COUNT(*) FROM dbo.Notifications n WHERE {where} AND n.IsRead=0", *params,
+                f'SELECT COUNT(*) FROM dbo."Notifications" n WHERE {where} AND n."IsRead"=0', *params,
             ).fetchval()
         return {"unread_count": count}
 
@@ -174,8 +174,8 @@ def notification_router(role, authorization):
         where, params = inbox(role, current["UserID"])
         with get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute("UPDATE n SET IsRead=1,ReadAt=SYSUTCDATETIME() FROM dbo.Notifications n "
-                           f"WHERE {where} AND n.IsRead=0", *params)
+            cursor.execute('UPDATE dbo."Notifications" AS n SET "IsRead"=1,"ReadAt"=(CURRENT_TIMESTAMP AT TIME ZONE \'UTC\') '
+                           f'WHERE {where} AND n."IsRead"=0', *params)
             updated = cursor.rowcount
             conn.commit()
         return {"success": True, "updated": updated}
@@ -184,7 +184,7 @@ def notification_router(role, authorization):
     def detail(notification_id: NotificationID, current: Owner):
         where, params = inbox(role, current["UserID"])
         with get_connection() as conn:
-            row = conn.cursor().execute(select_rows(role, where + " AND n.NotificationID=?"), *params, notification_id).fetchone()
+            row = conn.cursor().execute(select_rows(role, where + ' AND n."NotificationID"=?'), *params, notification_id).fetchone()
         if row is None:
             raise HTTPException(404, "Không tìm thấy thông báo.")
         return serialize(row, role)
@@ -192,11 +192,11 @@ def notification_router(role, authorization):
     @router.patch("/{notification_id}/read")
     def mark_read(notification_id: NotificationID, current: Owner):
         where, params = inbox(role, current["UserID"])
-        where += " AND n.NotificationID=?"
+        where += ' AND n."NotificationID"=?'
         with get_connection() as conn:
             cursor = conn.cursor()
-            cursor.execute("UPDATE n SET IsRead=1,ReadAt=COALESCE(n.ReadAt,SYSUTCDATETIME()) "
-                           f"FROM dbo.Notifications n WHERE {where}", *params, notification_id)
+            cursor.execute('UPDATE dbo."Notifications" AS n SET "IsRead"=1,"ReadAt"=COALESCE(n."ReadAt",(CURRENT_TIMESTAMP AT TIME ZONE \'UTC\')) '
+                           f"WHERE {where}", *params, notification_id)
             if cursor.rowcount == 0:
                 raise HTTPException(404, "Không tìm thấy thông báo.")
             conn.commit()

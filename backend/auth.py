@@ -1,12 +1,13 @@
 import secrets
 
 from fastapi import APIRouter, HTTPException, Depends, Request
-import pyodbc
 import runtime_environment
 from login_rate_limit import login_failures, login_requests, registration_requests
 from rate_limits import rate_exceeded, request_source
 
 from db import (
+    DBError,
+    DBUniqueViolation,
     get_user_by_email,
     get_user_by_id,
     get_connection,
@@ -114,16 +115,18 @@ def register(data: RegisterRequest, request: Request):
     try:
         with get_connection() as connection:
             cursor = connection.cursor()
-            if not cursor.execute("SELECT COL_LENGTH('dbo.Users','Phone')").fetchval():
+            if not cursor.execute(
+                "SELECT 1 FROM information_schema.columns WHERE table_schema='dbo' AND table_name='Users' AND column_name='Phone'"
+            ).fetchval():
                 raise HTTPException(503, "Đăng ký chưa sẵn sàng trong môi trường này.")
             user_id = cursor.execute(
-                "INSERT dbo.Users(FullName,Email,Phone,PasswordHash,Role) OUTPUT INSERTED.UserID VALUES(?,?,?,?,?)",
+                'INSERT INTO dbo."Users"("FullName","Email","Phone","PasswordHash","Role") VALUES(?,?,?,?,?) RETURNING "UserID"',
                 full_name, email, data.phone, hash_password(data.password), data.role,
             ).fetchval()
             if data.role == "Doctor":
                 cursor.execute(
-                    "INSERT dbo.DoctorProfiles(UserID,FullName,Specialization,Qualification,Workplace,YearsOfExperience,"
-                    "Biography,VerificationStatus,IsDemo) VALUES(?,?,?,?,?,?,?,'PENDING',?)",
+                    'INSERT INTO dbo."DoctorProfiles"("UserID","FullName","Specialization","Qualification","Workplace","YearsOfExperience",'
+                    '"Biography","VerificationStatus","IsDemo") VALUES(?,?,?,?,?,?,?,\'PENDING\',?)',
                     user_id, full_name, data.specialization.strip(), data.qualification.strip(),
                     data.workplace.strip(), data.years_of_experience, data.biography.strip(), runtime_environment.DEMO_MODE,
                 )
@@ -132,12 +135,12 @@ def register(data: RegisterRequest, request: Request):
             token = issue_access_token(cursor, user_id)
             connection.commit()
         new_user = get_user_by_id(user_id)
-    except pyodbc.Error as exc:
-        if any("(2601)" in str(part) or "(2627)" in str(part) for part in exc.args):
-            raise HTTPException(
-                status_code=400,
-                detail="Email da duoc dang ky"
-            ) from None
+    except DBUniqueViolation:
+        raise HTTPException(
+            status_code=400,
+            detail="Email da duoc dang ky"
+        ) from None
+    except DBError:
         raise HTTPException(500, "Không thể hoàn tất đăng ký tài khoản.") from None
 
     return {
@@ -159,7 +162,7 @@ def login(data: LoginRequest, request: Request):
     if delay is not None:
         try:
             account = get_user_by_email(email)
-        except (pyodbc.Error, RuntimeError):
+        except (DBError, RuntimeError):
             account = None
         record_login_limit(account["UserID"] if account else None)
         raise rate_exceeded(delay)
@@ -167,7 +170,7 @@ def login(data: LoginRequest, request: Request):
     try:
         user = get_user_by_email(email)
         password_valid = verify_password(data.password, user["PasswordHash"] if user else DUMMY_PASSWORD_HASH)
-    except (pyodbc.Error, RuntimeError):
+    except (DBError, RuntimeError):
         login_failures.refund(key, ticket)
         raise session_unavailable() from None
 
@@ -186,13 +189,13 @@ def login(data: LoginRequest, request: Request):
                 raise HTTPException(401, "Email hoac mat khau khong dung")
             token = issue_access_token(cursor, account["UserID"])
             cursor.execute(
-                "UPDATE dbo.Users SET LastLoginAt=SYSUTCDATETIME(), UpdatedAt=SYSUTCDATETIME() WHERE UserID=?",
+                'UPDATE dbo."Users" SET "LastLoginAt"=(CURRENT_TIMESTAMP AT TIME ZONE \'UTC\'), "UpdatedAt"=(CURRENT_TIMESTAMP AT TIME ZONE \'UTC\') WHERE "UserID"=?',
                 account["UserID"],
             )
             insert_audit_log(cursor, account["UserID"], "LOGIN", "Authentication", "Đăng nhập thành công")
             connection.commit()
             user = account
-    except (pyodbc.Error, RuntimeError):
+    except (DBError, RuntimeError):
         raise session_unavailable() from None
 
     return {
@@ -257,8 +260,8 @@ def change_password(
         with get_connection() as conn:
             cursor = conn.cursor()
             cursor.execute(
-                "UPDATE dbo.Users SET PasswordHash=?,UpdatedAt=SYSUTCDATETIME() "
-                "WHERE UserID=? AND IsActive=1 AND PasswordHash COLLATE Latin1_General_100_BIN2 = ?",
+                'UPDATE dbo."Users" SET "PasswordHash"=?,"UpdatedAt"=(CURRENT_TIMESTAMP AT TIME ZONE \'UTC\') '
+                'WHERE "UserID"=? AND "IsActive"=1 AND "PasswordHash" = ?',
                 new_password_hash, user_id, password_hash,
             )
             if cursor.rowcount != 1:
@@ -267,7 +270,7 @@ def change_password(
             notify_user(cursor, user_id, PASSWORD_CHANGED)
             insert_audit_log(cursor, user_id, "CHANGE_CREDENTIAL", "Security", "Người dùng đã đổi thông tin đăng nhập.")
             conn.commit()
-    except pyodbc.Error:
+    except DBError:
         raise HTTPException(500, "Không thể hoàn tất thay đổi mật khẩu.") from None
 
     return {"message": "Doi mat khau thanh cong", "requires_sign_in": True}
@@ -282,6 +285,6 @@ def logout(current_user=Depends(get_current_user)):
             if revoke_session(cursor, user_id, current_user["SessionTokenID"]):
                 insert_audit_log(cursor, user_id, "LOGOUT", "Authentication", "Người dùng đã đăng xuất")
             connection.commit()
-    except (pyodbc.Error, RuntimeError):
+    except (DBError, RuntimeError):
         raise session_unavailable() from None
     return {"message": "Dang xuat thanh cong"}
