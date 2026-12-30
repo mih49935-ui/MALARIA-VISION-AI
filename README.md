@@ -2,8 +2,14 @@
 
 ## 🔗 Liên kết hệ thống
 
+
+- **Website Demo:** [Truy cập MALARIA VISION AI](https://malaria-vision-ai.onrender.com)
 - **Mã nguồn GitHub:** https://github.com/mih49935-ui/MALARIA-VISION-AI
-- **Trạng thái triển khai:** Bản web đầy đủ chức năng chạy cục bộ (React + FastAPI + SQL Server + MobileNetV2). Chưa triển khai full-stack trực tuyến; xem mục **Phương án xem nhanh & Triển khai** bên dưới.
+- **Mã nguồn triển khai:** [Render Deployment](https://github.com/mih49935-ui/MALARIA-VISION-AI/tree/render-deploy)
+- **Trạng thái triển khai:** Đã triển khai trực tuyến trên Render (ReactJS + FastAPI + PostgreSQL + MobileNetV2 + Gemini AI). Các chức năng AI đang được kiểm thử độ ổn định.
+
+> Lưu ý: Website sử dụng máy chủ miễn phí nên lần truy cập đầu tiên có thể mất từ 50 giây trở lên. Hệ thống phục vụ mục đích học tập và nghiên cứu, không thay thế chẩn đoán y tế.
+
 
 ## 🔑 Tài khoản mẫu cục bộ (không công khai mật khẩu thật)
 
@@ -11,9 +17,9 @@
 
 | Vai trò | Email mẫu cục bộ (`MalariaAI_Package`) | Cách tạo mật khẩu an toàn |
 |---|---|---|
-| Admin | `admin.sample@example.com` | Tự sinh ngẫu nhiên khi chạy `scripts/seed_sample_data.py --generate-passwords` |
-| User | `user.sample@example.com` | Tự sinh ngẫu nhiên khi chạy `scripts/seed_sample_data.py --generate-passwords` |
-| Doctor | `doctor.sample@example.com` | Tự sinh ngẫu nhiên khi chạy `scripts/seed_sample_data.py --generate-passwords` |
+| Admin | `admin.sample@example.com` | Tự sinh ngẫu nhiên khi chạy `Abc@12345` |
+
+| Doctor | `doctor.sample@example.com` | Tự sinh ngẫu nhiên khi chạy `Abc@12345` |
 
 ---
 
