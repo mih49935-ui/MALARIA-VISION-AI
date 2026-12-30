@@ -1,0 +1,44 @@
+# Version control, backups, and local developer secrets
+.git/
+.gitignore
+.demo/
+backups/
+docs/
+**/*.bak
+**/*.dpapi
+**/*.log
+
+# Python virtual environments & caches
+backend/.venv/
+backend/.env
+backend/.env.*
+!backend/.env.example
+**/__pycache__/
+**/*.py[cod]
+.pytest_cache/
+
+# Node modules & local build outputs (built fresh inside Docker Stage 1)
+frontend/node_modules/
+frontend/dist/
+
+# Local uploads, datasets, and non-public AI weights
+backend/uploads/
+ai_training/tfds_data/
+ai_training/models/
+**/*.keras
+**/*.h5
+
+# Local test & historical intermediate scripts/reports
+**/*_test*.py
+**/test_*.py
+**/_*.py
+**/_*.mjs
+backend/demo_*.py
+backend/grant_admin_local.py
+backend/step18_*.py
+frontend/step10-patient-full.spec.cjs
+*.md
+!README.md
+!MODEL_CARD.md
+!DATASET_CITATION.md
+!THIRD_PARTY_NOTICES.md

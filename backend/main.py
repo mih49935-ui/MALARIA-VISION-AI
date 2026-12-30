@@ -573,7 +573,7 @@ else:
 
 @app.middleware("http")
 async def security_headers(request, call_next):
-    if HOSTED and request.url.scheme != "https":
+    if HOSTED and request.url.scheme != "https" and request.url.path != "/api/health":
         return JSONResponse(status_code=400, content={"detail": "HTTPS required"})
     try:
         response = await call_next(request)

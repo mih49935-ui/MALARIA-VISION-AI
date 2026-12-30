@@ -62,10 +62,11 @@ _local = DB_SERVER.split("\\")[0].split(",")[0].lower() in {
     ".", "localhost", "127.0.0.1", os.getenv("COMPUTERNAME", "").lower() or "localhost"
 }
 _driver = 18 if HOSTED else 17
+_connect_timeout = max(5, min(60, int(os.getenv("DB_CONNECT_TIMEOUT", "10"))))
 CONNECTION_STRING = (
     f"DRIVER={{ODBC Driver {_driver} for SQL Server}};"
     f"SERVER={DB_SERVER};DATABASE={DB_NAME};UID={DB_USER};PWD={{" + DB_PASSWORD.replace("}", "}}") + "};"
-    f"Encrypt=yes;TrustServerCertificate={'yes' if _local and not HOSTED else 'no'};Connection Timeout=10"
+    f"Encrypt=yes;TrustServerCertificate={'yes' if _local and not HOSTED else 'no'};Connection Timeout={_connect_timeout}"
 )
 
 
