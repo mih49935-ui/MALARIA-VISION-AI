@@ -42,3 +42,6 @@ frontend/step10-patient-full.spec.cjs
 !MODEL_CARD.md
 !DATASET_CITATION.md
 !THIRD_PARTY_NOTICES.md
+!ai_training/models/
+ai_training/models/*
+!ai_training/models/malaria_mobilenetv2.keras

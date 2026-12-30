@@ -34,6 +34,7 @@ RUN pip install --no-cache-dir --upgrade pip \
 # Copy backend source, evaluation outputs, database scripts, and built frontend dist
 COPY backend/ /app/backend/
 COPY ai_training/outputs/ /app/ai_training/outputs/
+COPY ai_training/models/malaria_mobilenetv2.keras /app/ai_training/models/malaria_mobilenetv2.keras
 COPY database/postgres_schema.sql /app/database/postgres_schema.sql
 COPY scripts/render-entrypoint.sh scripts/init_render_postgres.py scripts/seed_sample_data.py /app/scripts/
 COPY --from=frontend-builder /app/frontend/dist /app/frontend/dist
