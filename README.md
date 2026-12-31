@@ -1,9 +1,9 @@
 # MALARIA VISION AI
 
 ## 🔗 Liên kết hệ thống
+## Báo cáo đồ án
 
-
-
+[Xem và tải báo cáo đồ án PDF](./237561-HuynhThiBeMi_doan2.pdf)
 - **Website Demo:** [Truy cập MALARIA VISION AI](https://malaria-vision-ai.onrender.com)
 - **Mã nguồn GitHub:** https://github.com/mih49935-ui/MALARIA-VISION-AI
 - **Trạng thái triển khai:** Đã triển khai trực tuyến trên Render. Chức năng AI đang được kiểm thử độ ổn định.
